@@ -49,6 +49,7 @@ import kotlin.math.roundToInt
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.stash.core.data.prefs.HiResOutputMode
+import com.stash.core.media.native.StashDspNative
 import com.stash.core.media.output.Esp32SocketStreamer
 import com.stash.core.media.output.SignalQuality
 import com.stash.feature.settings.components.SettingsChoice
@@ -107,11 +108,21 @@ fun HiResOutputRow(viewModel: HiResOutputViewModel = hiltViewModel()) {
         SettingsChoiceSheet(
             title = stringResource(R.string.settings_hires_output_title),
             header = {
-                Text(
-                    text = verdictText ?: stringResource(R.string.settings_hires_verdict_idle),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = verdictColor,
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Text(
+                        text = verdictText ?: stringResource(R.string.settings_hires_verdict_idle),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = verdictColor,
+                    )
+                    if (StashDspNative.isLoaded) {
+                        Text(
+                            text = "🦀 Native Rust DSP Core v${StashDspNative.version()} Active (Zero-Alloc)",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                    }
+                }
             },
             choices = listOf(
                 SettingsChoice(

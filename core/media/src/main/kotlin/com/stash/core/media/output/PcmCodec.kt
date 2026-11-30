@@ -1,5 +1,6 @@
 package com.stash.core.media.output
 
+import com.stash.core.media.native.StashDspNative
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import kotlin.math.floor
@@ -32,6 +33,11 @@ object PcmCodec {
         dst: FloatArray,
     ) {
         val count = frames * channels
+        if (StashDspNative.isLoaded && src.isDirect && count > 0) {
+            if (StashDspNative.pcmDecodeDirect(src, src.position(), src.remaining(), format.ordinal, count, dst)) {
+                return
+            }
+        }
         val view = src.duplicate().order(ByteOrder.nativeOrder())
         when (format) {
             SampleFormat.FLOAT -> view.asFloatBuffer().get(dst, 0, count)
@@ -68,6 +74,21 @@ object PcmCodec {
         dst: ByteBuffer,
         quantizer: Quantizer?,
     ) {
+        if (StashDspNative.isLoaded && dst.isDirect && count > 0) {
+            val written = StashDspNative.pcmEncodeDirect(
+                src,
+                count,
+                format.ordinal,
+                dst,
+                dst.position(),
+                dst.remaining(),
+                quantizer?.nativeHandle ?: 0L,
+            )
+            if (written >= 0) {
+                dst.position(dst.position() + written)
+                return
+            }
+        }
         when (format) {
             SampleFormat.FLOAT -> {
                 val floats = dst.asFloatBuffer()
@@ -138,15 +159,46 @@ class Quantizer(val format: SampleFormat, seed: Long = 0x2545F4914F6CDD1DL) {
     private var dithering = false
     private var exactRun = 0
 
+    internal var nativeHandle: Long = if (StashDspNative.isLoaded) {
+        StashDspNative.quantizerCreate(format.ordinal, seed)
+    } else {
+        0L
+    }
+        private set
+
     /** True while dither is being applied (for diagnostics and tests). */
-    val isDithering: Boolean get() = dithering
+    val isDithering: Boolean
+        get() = if (nativeHandle != 0L) {
+            StashDspNative.quantizerIsDithering(nativeHandle)
+        } else {
+            dithering
+        }
 
     fun reset() {
+        if (nativeHandle != 0L) {
+            StashDspNative.quantizerReset(nativeHandle)
+            return
+        }
         dithering = false
         exactRun = 0
     }
 
+    fun close() {
+        if (nativeHandle != 0L) {
+            StashDspNative.quantizerDestroy(nativeHandle)
+            nativeHandle = 0L
+        }
+    }
+
+    @Suppress("ProtectedInFinal", "DEPRECATION")
+    protected fun finalize() {
+        close()
+    }
+
     fun quantize(x: Float): Int {
+        if (nativeHandle != 0L) {
+            return StashDspNative.quantizerQuantize(nativeHandle, x)
+        }
         val v = x.toDouble() * scale
         if (format == SampleFormat.INT32) return clamp(round(v))
         val onGrid = v == floor(v)

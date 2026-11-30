@@ -32,6 +32,7 @@ object StashDspNative {
 
     @JvmStatic external fun version(): Int
 
+    // ── Quantizer & PcmCodec ────────────────────────────────────────────────
     @JvmStatic external fun quantizerCreate(formatOrdinal: Int, seed: Long): Long
 
     @JvmStatic external fun quantizerDestroy(handle: Long)
@@ -60,4 +61,46 @@ object StashDspNative {
         dstLen: Int,
         quantizerHandle: Long,
     ): Int
+
+    // ── FloatDspChain ───────────────────────────────────────────────────────
+    @JvmStatic external fun dspCreate(): Long
+
+    @JvmStatic external fun dspDestroy(handle: Long)
+
+    @JvmStatic external fun dspConfigure(
+        handle: Long,
+        sampleRate: Int,
+        channels: Int,
+        preampDb: Float,
+        loudnessDb: Float,
+    )
+
+    @JvmStatic external fun dspReset(handle: Long, preampDb: Float, loudnessDb: Float)
+
+    @JvmStatic external fun dspIsTailActive(handle: Long): Boolean
+
+    @JvmStatic external fun dspProcess(
+        handle: Long,
+        samples: FloatArray,
+        frames: Int,
+        channels: Int,
+        eqEnabled: Boolean,
+        preampDb: Float,
+        eqGains: FloatArray,
+        bassDb: Float,
+        loudnessDb: Float,
+        tuningEngaged: Boolean,
+    )
+
+    // ── ESP32 Wi-Fi DAC PCM Packer ──────────────────────────────────────────
+    @JvmStatic external fun esp32PackPcmDirect(
+        srcBuf: ByteBuffer,
+        srcOffset: Int,
+        srcLen: Int,
+        formatOrdinal: Int,
+        outBytes: ByteArray,
+        targetGain: Float,
+        smoothedGain: Float,
+        unityGain: Boolean,
+    ): Long
 }

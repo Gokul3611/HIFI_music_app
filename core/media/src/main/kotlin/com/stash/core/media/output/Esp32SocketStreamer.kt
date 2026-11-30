@@ -1,6 +1,7 @@
 package com.stash.core.media.output
 
 import android.util.Log
+import com.stash.core.media.native.StashDspNative
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -510,16 +511,39 @@ object Esp32SocketStreamer {
             val unityGain = targetGain >= 0.9999f && smoothedGain >= 0.9999f
             if (unityGain) smoothedGain = 1.0f
 
+            val frameCount = remaining / inFormat.frameSize(2)
+            val expectedBytes = frameCount * 8
+            if (expectedBytes <= 0) return
+
             val byteCount: Int
-            when (inFormat) {
+            if (StashDspNative.isLoaded && buffer.isDirect) {
+                ensureBuffer(expectedBytes)
+                val packed = StashDspNative.esp32PackPcmDirect(
+                    srcBuf = buffer,
+                    srcOffset = buffer.position(),
+                    srcLen = remaining,
+                    formatOrdinal = inFormat.ordinal,
+                    outBytes = outBytes,
+                    targetGain = targetGain,
+                    smoothedGain = smoothedGain,
+                    unityGain = unityGain,
+                )
+                if (packed > 0L) {
+                    byteCount = (packed and 0xFFFF_FFFFL).toInt()
+                    smoothedGain = Float.fromBits((packed ushr 32).toInt())
+                } else {
+                    return
+                }
+            } else {
+                byteCount = when (inFormat) {
                 SampleFormat.INT32 -> {
                     val frameCount = remaining / 8
-                    byteCount = frameCount * 8
-                    if (byteCount == 0) return
-                    ensureBuffer(byteCount)
-                    view.get(outBytes, 0, byteCount)
+                    val bc = frameCount * 8
+                    if (bc == 0) return
+                    ensureBuffer(bc)
+                    view.get(outBytes, 0, bc)
                     if (!unityGain) {
-                        val sampleCount = byteCount / 4
+                        val sampleCount = bc / 4
                         val step = 1f / sampleCount.coerceAtLeast(1)
                         var idx = 0
                         for (i in 0 until sampleCount) {
@@ -538,13 +562,14 @@ object Esp32SocketStreamer {
                         }
                         smoothedGain = targetGain
                     }
+                    bc
                 }
                 SampleFormat.FLOAT -> {
                     val frameCount = remaining / 8
                     val sampleCount = frameCount * 2
-                    byteCount = sampleCount * 4
-                    if (byteCount == 0) return
-                    ensureBuffer(byteCount)
+                    val bc = sampleCount * 4
+                    if (bc == 0) return
+                    ensureBuffer(bc)
                     val floats = view.asFloatBuffer()
                     var outIdx = 0
                     for (i in 0 until sampleCount) {
@@ -557,13 +582,14 @@ object Esp32SocketStreamer {
                         outBytes[outIdx++] = ((v ushr 24) and 0xFF).toByte()
                     }
                     if (!unityGain) smoothedGain = targetGain
+                    bc
                 }
                 SampleFormat.INT24 -> {
                     val frameCount = remaining / 6
                     val sampleCount = frameCount * 2
-                    byteCount = sampleCount * 4
-                    if (byteCount == 0) return
-                    ensureBuffer(byteCount)
+                    val bc = sampleCount * 4
+                    if (bc == 0) return
+                    ensureBuffer(bc)
                     var pos = view.position()
                     var outIdx = 0
                     for (i in 0 until sampleCount) {
@@ -587,13 +613,14 @@ object Esp32SocketStreamer {
                         pos += 3
                     }
                     if (!unityGain) smoothedGain = targetGain
+                    bc
                 }
                 SampleFormat.INT16 -> {
                     val frameCount = remaining / 4
                     val sampleCount = frameCount * 2
-                    byteCount = sampleCount * 4
-                    if (byteCount == 0) return
-                    ensureBuffer(byteCount)
+                    val bc = sampleCount * 4
+                    if (bc == 0) return
+                    ensureBuffer(bc)
                     val shorts = view.asShortBuffer()
                     var outIdx = 0
                     for (i in 0 until sampleCount) {
@@ -611,7 +638,9 @@ object Esp32SocketStreamer {
                         outBytes[outIdx++] = ((v ushr 24) and 0xFF).toByte()
                     }
                     if (!unityGain) smoothedGain = targetGain
+                    bc
                 }
+            }
             }
 
             // Hand off chunk to transmission queue with bounded wait (no frame drops)

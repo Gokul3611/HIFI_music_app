@@ -2,6 +2,7 @@ package com.stash.core.media.equalizer.dsp
 
 import com.stash.core.media.equalizer.EqState
 import com.stash.core.media.equalizer.LoudnessState
+import com.stash.core.media.native.StashDspNative
 import com.stash.core.model.TuningMath
 import kotlin.math.PI
 import kotlin.math.abs
@@ -112,6 +113,9 @@ class FloatDspChain(
     private var bassBank = BiquadBank(1, 1)
     private val limiter = SoftLimiter()
 
+    private var nativeHandle: Long = if (StashDspNative.isLoaded) StashDspNative.dspCreate() else 0L
+    private val gainsScratch = FloatArray(BAND_FREQS.size)
+
     private var appliedGains = FloatArray(0)
     private var appliedBassDb = Float.NaN
     private var eqWasActive = false
@@ -129,6 +133,14 @@ class FloatDspChain(
         }
         this.sampleRate = sampleRate
         this.channels = channels
+        if (nativeHandle != 0L) {
+            val eq = eqState()
+            val ld = loudnessState()
+            val preampDb = if (eq.enabled) eq.preampDb else 0f
+            val loudnessDb = if (ld.enabled) ld.currentTrackGainDb else 0f
+            StashDspNative.dspConfigure(nativeHandle, sampleRate, channels, preampDb, loudnessDb)
+            return
+        }
         eqBank = BiquadBank(BAND_FREQS.size, channels)
         bassBank = BiquadBank(1, channels)
         appliedGains = FloatArray(0)
@@ -144,12 +156,18 @@ class FloatDspChain(
      * their targets: a ramp across a seek would just be a fade-in of new audio.
      */
     fun reset() {
-        eqBank.reset()
-        bassBank.reset()
-        limiter.reset()
         if (tuningEngaged) tuner?.reset()
         val eq = eqState()
         val ld = loudnessState()
+        if (nativeHandle != 0L) {
+            val preampDb = if (eq.enabled) eq.preampDb else 0f
+            val loudnessDb = if (ld.enabled) ld.currentTrackGainDb else 0f
+            StashDspNative.dspReset(nativeHandle, preampDb, loudnessDb)
+            return
+        }
+        eqBank.reset()
+        bassBank.reset()
+        limiter.reset()
         preamp.snapTo(preampTarget(eq))
         loudness.snapTo(loudnessTarget(ld))
     }
@@ -159,6 +177,9 @@ class FloatDspChain(
         if (!isConfigured) return false
         if (tuningEngaged) return true
         val act = dspActivation(eqState(), loudnessState())
+        if (nativeHandle != 0L) {
+            return act.any || StashDspNative.dspIsTailActive(nativeHandle)
+        }
         return act.any || preamp.isActive || loudness.isActive || limiter.isEngaged
     }
 
@@ -193,10 +214,22 @@ class FloatDspChain(
         tuningEngaged = true
     }
 
-    /** Frees the pitch stage (the output was released). */
+    /** Frees the pitch stage and native DSP handle (the output was released). */
     fun release() {
         tuningEngaged = false
         releaseTuner()
+        if (nativeHandle != 0L) {
+            StashDspNative.dspDestroy(nativeHandle)
+            nativeHandle = 0L
+        }
+    }
+
+    @Suppress("ProtectedInFinal", "DEPRECATION")
+    protected fun finalize() {
+        if (nativeHandle != 0L) {
+            StashDspNative.dspDestroy(nativeHandle)
+            nativeHandle = 0L
+        }
     }
 
     private fun releaseTuner() {
@@ -221,6 +254,26 @@ class FloatDspChain(
                 tunerHz = hz
             }
             stage.process(samples, frames)
+        }
+
+        if (nativeHandle != 0L) {
+            for (i in gainsScratch.indices) {
+                gainsScratch[i] = eq.gainsDb.getOrElse(i) { 0f }
+            }
+            val loudnessDb = if (ld.enabled) ld.currentTrackGainDb else 0f
+            StashDspNative.dspProcess(
+                handle = nativeHandle,
+                samples = samples,
+                frames = frames,
+                channels = channels,
+                eqEnabled = eq.enabled,
+                preampDb = eq.preampDb,
+                eqGains = gainsScratch,
+                bassDb = eq.bassBoostDb,
+                loudnessDb = loudnessDb,
+                tuningEngaged = tuningEngaged,
+            )
+            return
         }
 
         preamp.setTarget(preampTarget(eq))
