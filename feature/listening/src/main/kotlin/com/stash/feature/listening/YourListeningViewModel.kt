@@ -211,12 +211,12 @@ class YourListeningViewModel @VisibleForTesting internal constructor(
         }
     }.flowOn(computeDispatcher).stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), null)
 
-    /** Plays [track] from the "Recently played" rail, with the rail's other songs around it. */
+    /** Plays [track] from the "Recently played" rail without queuing older listening history. */
     fun playRecent(track: Track) {
         val recent = state.value?.recent ?: return
-        val index = recent.indexOfFirst { it.id == track.id }.takeIf { it >= 0 } ?: return
+        if (recent.none { it.id == track.id }) return
         viewModelScope.launch {
-            when (val plan = planPlay(recent, index, connectivityMonitor.isConnected(), tapped = true)) {
+            when (val plan = planPlay(listOf(track), 0, connectivityMonitor.isConnected(), tapped = true)) {
                 is PlayPlan.Play -> playerRepository.setQueue(plan.tracks, plan.startIndex, PlaybackSource.Listening(RECENT_LABEL))
                 is PlayPlan.Blocked -> _messages.tryEmit(plan.message)
             }

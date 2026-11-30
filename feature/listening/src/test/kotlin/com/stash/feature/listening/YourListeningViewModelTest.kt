@@ -210,8 +210,8 @@ class YourListeningViewModelTest {
         val start = slot<Int>()
         coEvery { player.setQueue(capture(queue), capture(start), any()) } returns Unit
         vm.playRecent(vm.state.value!!.recent[1]); advanceUntilIdle()
-        assertThat(queue.captured.map { it.id }).containsExactly(3L, 2L, 1L).inOrder()
-        assertThat(start.captured).isEqualTo(1)
+        assertThat(queue.captured.map { it.id }).containsExactly(2L)
+        assertThat(start.captured).isEqualTo(0)
         coVerify { player.setQueue(any(), any(), PlaybackSource.Listening(YourListeningViewModel.RECENT_LABEL)) }
     }
 
