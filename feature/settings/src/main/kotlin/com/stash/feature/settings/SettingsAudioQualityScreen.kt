@@ -9,6 +9,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.stash.core.data.prefs.HiResOutputMode
 import com.stash.core.model.DownloadMode
 import com.stash.core.model.QualityTier
 import com.stash.data.download.lossless.LosslessQualityTier
@@ -56,6 +57,8 @@ fun SettingsAudioQualityScreen(
     val autoFlacUpgrade by flacViewModel.autoEnabled.collectAsStateWithLifecycle()
     val quotaViewModel: LosslessQuotaViewModel = hiltViewModel()
     val losslessToday by quotaViewModel.line.collectAsStateWithLifecycle()
+    val hiResViewModel: HiResOutputViewModel = hiltViewModel()
+    val hiResMode by hiResViewModel.mode.collectAsStateWithLifecycle()
     var sheet by rememberSaveable { mutableStateOf<QualitySheet?>(null) }
 
     val lossless = uiState.losslessEnabled
@@ -217,7 +220,7 @@ fun SettingsAudioQualityScreen(
         SettingsSectionLabel(stringResource(R.string.settings_output_section))
         SettingsGroupCard(
             rows = listOf(
-                { HiResOutputRow() },
+                { HiResOutputRow(hiResViewModel) },
                 { TuningRow() },
                 {
                     SettingsNavRow(
@@ -227,6 +230,10 @@ fun SettingsAudioQualityScreen(
                 },
             ),
         )
+
+        if (hiResMode == HiResOutputMode.ESP32_WIFI_DIRECT) {
+            Esp32SettingsCard(viewModel = hiResViewModel)
+        }
     }
 
     val tiers = listOf(LosslessQualityTier.MAX, LosslessQualityTier.HI_RES, LosslessQualityTier.CD)

@@ -1,5 +1,7 @@
 package com.stash.core.common
 
+import com.stash.core.common.native.StashCommonNative
+
 /**
  * The library's one "same song" rule: what `tracks.canonical_title` and `tracks.canonical_artist`
  * hold for every row, whoever writes it (sync, discovery, the YouTube canonicalizer, search
@@ -66,12 +68,16 @@ object TrackCanonical {
      * @param title Raw track title.
      * @return Lowercased title without bracketed groups or a trailing credit.
      */
-    fun title(title: String): String =
-        title
+    fun title(title: String): String {
+        if (StashCommonNative.isLoaded) {
+            StashCommonNative.canonicalTitle(title)?.let { return it }
+        }
+        return title
             .replace(BRACKET_GROUP, "")
             .replace(FEAT_TAIL, "")
             .lowercase()
             .trim()
+    }
 
     /**
      * Whether a pair of canonical words is blank on either side, so it can't identify a song: a
@@ -88,13 +94,17 @@ object TrackCanonical {
      * @param artist Raw artist string (may name several artists).
      * @return Lowercased artist names, sorted, joined with ", ".
      */
-    fun artist(artist: String): String =
-        artist
+    fun artist(artist: String): String {
+        if (StashCommonNative.isLoaded) {
+            StashCommonNative.canonicalArtist(artist)?.let { return it }
+        }
+        return artist
             .split(ARTIST_SEPARATOR)
             .map { it.lowercase().trim() }
             .filter { it.isNotEmpty() }
             .sorted()
             .joinToString(", ")
+    }
 
     /**
      * What a title says about which recording it is. Two titles are the same version when both

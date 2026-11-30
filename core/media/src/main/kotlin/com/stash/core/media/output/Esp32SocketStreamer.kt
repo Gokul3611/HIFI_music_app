@@ -186,9 +186,15 @@ object Esp32SocketStreamer {
     private data class AudioChunk(val bytes: ByteArray, val sampleRateHz: Int)
     private val sendQueue = java.util.concurrent.LinkedBlockingQueue<AudioChunk>(64)
     @Volatile private var senderThread: Thread? = null
+    private val rustNetHandle: Long = if (StashDspNative.isLoaded) StashDspNative.esp32NetCreate() else 0L
 
     /** Returns true if the streamer is connected and has room in the transmission queue. */
-    fun hasCapacity(): Boolean = isConnected.get() && sendQueue.remainingCapacity() > 4
+    fun hasCapacity(): Boolean {
+        if (rustNetHandle != 0L) {
+            return StashDspNative.esp32NetHasCapacity(rustNetHandle)
+        }
+        return isConnected.get() && sendQueue.remainingCapacity() > 4
+    }
 
     private fun startSenderThread(os: OutputStream, generation: Long) {
         senderThread?.interrupt()
@@ -302,6 +308,50 @@ object Esp32SocketStreamer {
         _status.value = _status.value.copy(isConnecting = true, host = host, port = port, statusMessage = "Connecting to $host:$port...")
 
         scope.launch {
+            if (rustNetHandle != 0L) {
+                try {
+                    Log.i(TAG, "Connecting to ESP32 Hi-Fi Audio Server at $host:$port (Rust Engine)...")
+                    val reply = StashDspNative.esp32NetConnect(rustNetHandle, host, port)
+                    if (reply != null && reply.startsWith("OK:")) {
+                        val greetingLine = reply.removePrefix("OK:").takeIf { it.isNotEmpty() }
+                        val greetingMode = greetingLine?.let(Esp32WireProtocol::parseGreeting)
+                        val hardwareVerified = greetingMode != null
+                        val verifiedMode = greetingMode ?: dacMode
+                        synchronized(connectionLock) {
+                            dacMode = verifiedMode
+                            espHost = host
+                            espPort = port
+                            isConnected.set(true)
+                            isConnecting.set(false)
+                            _status.value = _status.value.copy(
+                                isConnected = true,
+                                isConnecting = false,
+                                host = host,
+                                port = port,
+                                activeDacMode = verifiedMode,
+                                isHardwareVerified = hardwareVerified,
+                                statusMessage = if (hardwareVerified) "Connected & Hardware Confirmed (Rust)" else "Connected to $host:$port (Rust)",
+                                lastVerifiedAt = System.currentTimeMillis(),
+                            )
+                        }
+                        withContext(Dispatchers.Main) {
+                            onResult?.invoke(true, "Connected to ESP32 at $host:$port")
+                        }
+                        return@launch
+                    } else {
+                        val err = reply?.removePrefix("ERR:") ?: "Native connect failed"
+                        closeConnection(generation, null, err)
+                        withContext(Dispatchers.Main) {
+                            onResult?.invoke(false, err)
+                        }
+                        return@launch
+                    }
+                } finally {
+                    synchronized(connectionLock) {
+                        if (connectionGeneration == generation) isConnecting.set(false)
+                    }
+                }
+            }
             var pendingSocket: Socket? = null
             try {
                 Log.i(TAG, "Connecting to ESP32 Hi-Fi Audio Server at $host:$port...")
@@ -515,6 +565,27 @@ object Esp32SocketStreamer {
             val expectedBytes = frameCount * 8
             if (expectedBytes <= 0) return
 
+            if (rustNetHandle != 0L && buffer.isDirect) {
+                val packed = StashDspNative.esp32NetWritePcmDirect(
+                    handle = rustNetHandle,
+                    srcBuf = buffer,
+                    srcOffset = buffer.position(),
+                    srcLen = remaining,
+                    formatOrdinal = inFormat.ordinal,
+                    sampleRateHz = sampleRateHz,
+                    targetGain = targetGain,
+                    smoothedGain = smoothedGain,
+                    unityGain = unityGain,
+                )
+                if (packed >= 0L) {
+                    smoothedGain = Float.fromBits((packed ushr 32).toInt())
+                    if (!StashDspNative.esp32NetIsConnected(rustNetHandle)) {
+                        close()
+                    }
+                    return
+                }
+            }
+
             val byteCount: Int
             if (StashDspNative.isLoaded && buffer.isDirect) {
                 ensureBuffer(expectedBytes)
@@ -663,6 +734,10 @@ object Esp32SocketStreamer {
     }
 
     fun clearPendingAudio() {
+        if (rustNetHandle != 0L) {
+            StashDspNative.esp32NetClearPending(rustNetHandle)
+            return
+        }
         sendQueue.clear()
         scope.launch {
             runCatching {
@@ -711,6 +786,9 @@ object Esp32SocketStreamer {
         }
 
         oldResources.first?.interrupt()
+        if (rustNetHandle != 0L) {
+            StashDspNative.esp32NetDisconnect(rustNetHandle)
+        }
         try { oldResources.second?.close() } catch (_: Exception) {}
         try { oldResources.third?.close() } catch (_: Exception) {}
     }

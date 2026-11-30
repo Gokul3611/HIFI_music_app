@@ -2,6 +2,7 @@ package com.stash.feature.settings.components
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,6 +35,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.stash.core.ui.theme.StashTheme
 import com.stash.feature.settings.R
 import com.stash.feature.settings.STASH_GITHUB_URL
 
@@ -46,22 +48,24 @@ import com.stash.feature.settings.STASH_GITHUB_URL
 fun ForkChangesDialog(onDismiss: () -> Unit) {
     val context = LocalContext.current
 
+    val extendedColors = StashTheme.extendedColors
+
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
-        shape = MaterialTheme.shapes.extraLarge,
+        shape = RoundedCornerShape(20.dp),
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 Text(
                     text = stringResource(R.string.settings_about_fork_changes_dialog_title),
-                    style = MaterialTheme.typography.titleLarge,
-                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.SemiBold,
                 )
                 Text(
                     text = stringResource(R.string.settings_about_fork_changes_dialog_subtitle),
-                    style = MaterialTheme.typography.labelMedium,
+                    style = MaterialTheme.typography.labelSmall,
                     fontFamily = FontFamily.Monospace,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = extendedColors.textTertiary,
                 )
             }
         },
@@ -73,14 +77,15 @@ fun ForkChangesDialog(onDismiss: () -> Unit) {
                 verticalArrangement = Arrangement.spacedBy(14.dp),
             ) {
                 Surface(
-                    shape = RoundedCornerShape(8.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    shape = RoundedCornerShape(12.dp),
+                    color = extendedColors.glassBackground,
+                    border = BorderStroke(1.dp, extendedColors.glassBorder),
                 ) {
                     Text(
                         text = stringResource(R.string.settings_about_fork_changes_intro),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(10.dp),
+                        modifier = Modifier.padding(12.dp),
                         lineHeight = 17.sp,
                     )
                 }
@@ -97,7 +102,7 @@ fun ForkChangesDialog(onDismiss: () -> Unit) {
                     ),
                 )
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                HorizontalDivider(color = extendedColors.glassBorder, thickness = 1.dp)
 
                 TechnicalChangelogSection(
                     tag = "PLAYBACK",
@@ -110,7 +115,7 @@ fun ForkChangesDialog(onDismiss: () -> Unit) {
                     ),
                 )
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                HorizontalDivider(color = extendedColors.glassBorder, thickness = 1.dp)
 
                 TechnicalChangelogSection(
                     tag = "SYNC",
@@ -121,7 +126,7 @@ fun ForkChangesDialog(onDismiss: () -> Unit) {
                     ),
                 )
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                HorizontalDivider(color = extendedColors.glassBorder, thickness = 1.dp)
 
                 TechnicalChangelogSection(
                     tag = "CLEANUP",
@@ -133,7 +138,7 @@ fun ForkChangesDialog(onDismiss: () -> Unit) {
                     ),
                 )
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+                HorizontalDivider(color = extendedColors.glassBorder, thickness = 1.dp)
 
                 TechnicalChangelogSection(
                     tag = "BUILD",
@@ -146,7 +151,10 @@ fun ForkChangesDialog(onDismiss: () -> Unit) {
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) {
+            TextButton(
+                onClick = onDismiss,
+                shape = RoundedCornerShape(8.dp),
+            ) {
                 Text(
                     text = stringResource(R.string.settings_about_fork_changes_close),
                     fontWeight = FontWeight.SemiBold,
@@ -159,6 +167,7 @@ fun ForkChangesDialog(onDismiss: () -> Unit) {
                     val open = Intent(Intent.ACTION_VIEW, Uri.parse(STASH_GITHUB_URL))
                     runCatching { context.startActivity(open) }
                 },
+                shape = RoundedCornerShape(8.dp),
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
@@ -182,22 +191,25 @@ private fun TechnicalChangelogSection(
     title: String,
     entries: List<String>,
 ) {
+    val extendedColors = StashTheme.extendedColors
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             Surface(
-                shape = RoundedCornerShape(4.dp),
-                color = MaterialTheme.colorScheme.primaryContainer,
+                shape = RoundedCornerShape(100),
+                color = extendedColors.glassBackgroundHover,
+                border = BorderStroke(0.5.dp, extendedColors.glassBorder),
             ) {
                 Text(
                     text = tag,
                     style = MaterialTheme.typography.labelSmall,
+                    fontSize = 9.sp,
                     fontFamily = FontFamily.Monospace,
                     fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                 )
             }
             Text(
@@ -221,10 +233,9 @@ private fun TechnicalChangelogSection(
                     verticalAlignment = Alignment.Top,
                 ) {
                     Text(
-                        text = "-",
+                        text = "•",
                         style = MaterialTheme.typography.bodySmall,
-                        fontFamily = FontFamily.Monospace,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = extendedColors.textTertiary,
                         fontWeight = FontWeight.Bold,
                     )
                     Text(

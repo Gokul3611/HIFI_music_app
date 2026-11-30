@@ -1,5 +1,6 @@
 package com.stash.core.data.audio
 
+import com.stash.core.common.native.StashCommonNative
 import java.io.EOFException
 import java.io.File
 import java.io.IOException
@@ -70,10 +71,19 @@ object FlacAudioEnd {
     }
 
     /** [file]'s header and frame lengths; null when it is not a FLAC, or its end can't be settled. */
-    fun read(file: File): Lengths? = try {
-        RandomAccessFile(file, "r").use { read(it.asBytes()) }
-    } catch (e: IOException) {
-        null
+    fun read(file: File): Lengths? {
+        if (StashCommonNative.isLoaded) {
+            val res = StashCommonNative.flacReadFile(file.absolutePath)
+            if (res != null && res.size == 3) {
+                return Lengths(res[0].toInt(), res[1], res[2])
+            }
+            return null
+        }
+        return try {
+            RandomAccessFile(file, "r").use { read(it.asBytes()) }
+        } catch (e: IOException) {
+            null
+        }
     }
 
     /** [read] for an open file, such as a storage-access document's. The caller closes [channel]. */

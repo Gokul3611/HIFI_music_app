@@ -92,7 +92,7 @@ object StashDspNative {
         tuningEngaged: Boolean,
     )
 
-    // ── ESP32 Wi-Fi DAC PCM Packer ──────────────────────────────────────────
+    // ── ESP32 Wi-Fi DAC PCM Packer & Full Rust Socket Engine ────────────────
     @JvmStatic external fun esp32PackPcmDirect(
         srcBuf: ByteBuffer,
         srcOffset: Int,
@@ -103,4 +103,39 @@ object StashDspNative {
         smoothedGain: Float,
         unityGain: Boolean,
     ): Long
+
+    @JvmStatic external fun esp32NetCreate(): Long
+
+    @JvmStatic external fun esp32NetDestroy(handle: Long)
+
+    @JvmStatic external fun esp32NetConnect(handle: Long, host: String, port: Int): String?
+
+    @JvmStatic external fun esp32NetDisconnect(handle: Long)
+
+    @JvmStatic external fun esp32NetIsConnected(handle: Long): Boolean
+
+    @JvmStatic external fun esp32NetHasCapacity(handle: Long): Boolean
+
+    @JvmStatic external fun esp32NetClearPending(handle: Long)
+
+    @JvmStatic external fun esp32NetWritePcmDirect(
+        handle: Long,
+        srcBuf: ByteBuffer,
+        srcOffset: Int,
+        srcLen: Int,
+        formatOrdinal: Int,
+        sampleRateHz: Int,
+        targetGain: Float,
+        smoothedGain: Float,
+        unityGain: Boolean,
+    ): Long
+
+    // ── Local HTTP Cast Streamer ────────────────────────────────────────────
+    @JvmStatic external fun castHttpStart(bindIp: String, token: String): Long
+
+    @JvmStatic external fun castHttpStop(handle: Long)
+
+    @JvmStatic external fun castHttpPort(handle: Long): Int
+
+    @JvmStatic external fun castHttpRegisterFile(handle: Long, key: String, path: String, mime: String): Boolean
 }
