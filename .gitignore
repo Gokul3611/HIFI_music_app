@@ -35,6 +35,7 @@ local.properties
 obj/
 .externalNativeBuild/
 .cxx/
+native/target/
 
 # IntelliJ
 *.iws

@@ -44,6 +44,12 @@ android {
         }
     }
 
+    sourceSets {
+        getByName("main") {
+            jniLibs.srcDir(layout.buildDirectory.dir("rustJniLibs"))
+        }
+    }
+
     buildFeatures {
         compose = true
     }
@@ -129,4 +135,85 @@ dependencies {
     androidTestImplementation("androidx.test:runner:1.6.2")
     androidTestImplementation("androidx.test.ext:junit:1.2.1")
     androidTestImplementation(libs.truth)
+}
+
+// ── Rust DSP Native Build (native/stash-dsp-jni) ────────────────────────────
+val rustWorkspaceDir = rootProject.file("native")
+val rustJniOutDir = layout.buildDirectory.dir("rustJniLibs")
+val cargoExe: String = listOf(
+    System.getenv("CARGO_HOME")?.let { "$it/bin/cargo" },
+    "${System.getProperty("user.home")}/.cargo/bin/cargo",
+    "${System.getProperty("user.home")}/.cargo/bin/cargo.exe",
+    "cargo",
+).firstNotNullOf { candidate ->
+    candidate?.takeIf { it == "cargo" || file(it).exists() }
+}
+
+fun registerRustBuildTask(name: String, abis: List<String>) =
+    tasks.register(name) {
+        group = "rust"
+        description = "Builds libstash_dsp.so for ${abis.joinToString(", ")} via cargo."
+        inputs.dir(rustWorkspaceDir.resolve("stash-dsp/src"))
+        inputs.dir(rustWorkspaceDir.resolve("stash-dsp-jni/src"))
+        inputs.file(rustWorkspaceDir.resolve("Cargo.toml"))
+        outputs.dir(rustJniOutDir)
+
+        val abiToTriple = mapOf(
+            "arm64-v8a" to ("aarch64-linux-android" to "aarch64-linux-android24-clang"),
+            "armeabi-v7a" to ("armv7-linux-androideabi" to "armv7a-linux-androideabi24-clang"),
+            "x86" to ("i686-linux-android" to "i686-linux-android24-clang"),
+            "x86_64" to ("x86_64-linux-android" to "x86_64-linux-android24-clang"),
+        )
+        val isWindows = org.gradle.internal.os.OperatingSystem.current().isWindows
+        val hostTag = if (isWindows) "windows-x86_64" else "linux-x86_64"
+        val clangExt = if (isWindows) ".cmd" else ""
+        val ndkBinDir = android.ndkDirectory.resolve("toolchains/llvm/prebuilt/$hostTag/bin")
+        val outDirFile = rustJniOutDir.get().asFile
+
+        doLast {
+            for (abi in abis) {
+                val (triple, clangPrefix) = abiToTriple.getValue(abi)
+                val linker = ndkBinDir.resolve("$clangPrefix$clangExt").absolutePath
+                val targetEnvKey = "CARGO_TARGET_${triple.uppercase().replace('-', '_')}_LINKER"
+
+                exec {
+                    workingDir = rustWorkspaceDir
+                    environment(targetEnvKey, linker)
+                    // 16 KB ELF page alignment for Android 15+ devices (matches CMakeLists.txt).
+                    environment("RUSTFLAGS", "-C link-arg=-Wl,-z,max-page-size=16384")
+                    commandLine(
+                        cargoExe,
+                        "build",
+                        "--release",
+                        "--target",
+                        triple,
+                        "-p",
+                        "stash-dsp-jni",
+                    )
+                }
+
+                val builtSo = rustWorkspaceDir.resolve("target/$triple/release/libstash_dsp.so")
+                val destDir = outDirFile.resolve(abi)
+                destDir.mkdirs()
+                builtSo.copyTo(destDir.resolve("libstash_dsp.so"), overwrite = true)
+            }
+        }
+    }
+
+val buildRustJniDebug = registerRustBuildTask(
+    "buildRustJniDebug",
+    listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64"),
+)
+val buildRustJniRelease = registerRustBuildTask(
+    "buildRustJniRelease",
+    listOf("arm64-v8a", "armeabi-v7a"),
+)
+
+afterEvaluate {
+    tasks.matching { it.name == "mergeDebugJniLibFolders" }.configureEach {
+        dependsOn(buildRustJniDebug)
+    }
+    tasks.matching { it.name == "mergeReleaseJniLibFolders" }.configureEach {
+        dependsOn(buildRustJniRelease)
+    }
 }

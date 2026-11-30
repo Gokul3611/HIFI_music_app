@@ -1,0 +1,13 @@
+[package]
+name = "stash-dsp-jni"
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+
+[lib]
+name = "stash_dsp"
+crate-type = ["cdylib"]
+
+[dependencies]
+jni = "0.21"
+stash-dsp = { path = "../stash-dsp" }

@@ -8,7 +8,7 @@ on:
       - feature/spotify-sync-onboarding-prompt
       - feature/custom-app-icons
       - feature/widget-ultra-low-power-playback
-      - master
+      - feat/rust-dsp-core
   pull_request:
     branches:
       - master
@@ -52,6 +52,11 @@ jobs:
           else
             echo "Android NDK 27.0.12077973 is already available at $ANDROID_HOME/ndk/27.0.12077973"
           fi
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
 
       - name: Build Release APK
         env:
@@ -131,19 +136,17 @@ jobs:
 
       - name: Create or Update Test GitHub Release
         uses: softprops/action-gh-release@v2
-        if: github.ref == 'refs/heads/feature/library-redesign-smart-shuffle' || github.ref == 'refs/heads/feature/esp32-playback-fixes'
+        if: github.ref == 'refs/heads/feature/library-redesign-smart-shuffle' || github.ref == 'refs/heads/feature/esp32-playback-fixes' || github.ref == 'refs/heads/feat/rust-dsp-core'
         with:
           tag_name: test-build
           name: "Music Hi-Fi Test Build"
           prerelease: true
           make_latest: false
           body: |
-            🧪 **Test Build: Audio Vibe Continuity, AI Smart Shuffle & ESP32 Fixes**
-            - **🎧 Playback Stability**: Restored ultra-low-power headless launcher widget, eliminating cover art load crashes on song start.
-            - **✨ AI Smart Shuffle Button**: Integrated clean AI Shuffle icon button directly beside classic Shuffle across Library, Liked, and Device tabs.
-            - **🎶 Genre & Vibe Continuity**: Enhanced recommendation and autoplay engine with strict stylistic clustering — romantic/acoustic tracks maintain seamless romantic flow, never jumping to rock or folk.
-            - **📱 Dual ARM ABI Support**: Full dual `arm64-v8a` and `armeabi-v7a` architecture support comfortably below 80MB.
-            - **📡 ESP32 Hi-Fi Streaming**: Paced audio stream, pop-free dynamic bias ramp, and low RF power profile.
+            🧪 **Test Build: Rust DSP Core & PCM Engine**
+            - **🦀 Rust DSP Core**: Native `stash-dsp` and `stash-dsp-jni` with 16 KB ELF page alignment for Android 15+.
+            - **⚡ Bit-Perfect PCM Codec**: High-performance integer/float conversions and TPDF dither.
+            - **📱 Dual ARM ABI Support**: Full dual `arm64-v8a` and `armeabi-v7a` support.
           files: dist/Music.apk
       - name: Create or Update GitHub Release
         uses: softprops/action-gh-release@v2
