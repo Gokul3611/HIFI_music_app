@@ -9,18 +9,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
+import com.stash.core.ui.theme.LocalIsDarkTheme
+import com.stash.core.ui.theme.StashElevation
 import com.stash.core.ui.theme.StashTheme
 
 /**
- * A frosted-glass style card using a semi-transparent background with a subtle border.
- *
- * The glass effect comes from the translucent [glassBackground] color layered over
- * the dark app background. A true backdrop blur is not used because Android's
- * RenderEffect.createBlurEffect blurs the card's own content (text, icons),
- * making it unreadable. The semi-transparent surface already provides the
- * glassmorphism aesthetic without sacrificing legibility.
+ * Cards-compliant container surface:
+ * - Light mode: crisp white card (`bg-surface`) with `1.dp` shadow and no border.
+ * - Dark / AMOLED mode: stepped translucent surface with `1.dp` hairline border.
  */
 @Composable
 fun GlassCard(
@@ -28,13 +25,13 @@ fun GlassCard(
     content: @Composable BoxScope.() -> Unit,
 ) {
     val extendedColors = StashTheme.extendedColors
+    val isDark = LocalIsDarkTheme.current
     Surface(
-        modifier = modifier
-            .fillMaxWidth()
-            .clip(MaterialTheme.shapes.large),
-        color = extendedColors.glassBackground,
+        modifier = modifier.fillMaxWidth(),
+        color = if (isDark) extendedColors.glassBackground else MaterialTheme.colorScheme.surface,
         shape = MaterialTheme.shapes.large,
-        border = BorderStroke(1.dp, extendedColors.glassBorder),
+        shadowElevation = if (isDark) 0.dp else StashElevation.Card,
+        border = if (isDark) BorderStroke(1.dp, extendedColors.glassBorder) else null,
     ) {
         Box(modifier = Modifier.padding(16.dp), content = content)
     }

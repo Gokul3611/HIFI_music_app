@@ -177,7 +177,7 @@ fun SessionBar(room: ListenTogetherState.InRoom, onClick: () -> Unit, modifier: 
     val title = sessionTitle(room)
     val waiting = if (room.isHost) room.suggestions.size else 0
     val subtitle = sessionSubtitle(room)
-    val shape = RoundedCornerShape(18.dp)
+    val shape = MaterialTheme.shapes.large
     Row(
         modifier = modifier
             .fillMaxWidth()
@@ -508,7 +508,7 @@ internal fun RoomContent(
 
         item {
             Spacer(Modifier.height(16.dp))
-            val shape = RoundedCornerShape(14.dp)
+            val shape = MaterialTheme.shapes.large
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -553,7 +553,7 @@ internal fun RoomContent(
  */
 @Composable
 private fun GuestsAddRow(checked: Boolean, onCheckedChange: (Boolean) -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = MaterialTheme.shapes.large
     Row(
         Modifier
             .fillMaxWidth()

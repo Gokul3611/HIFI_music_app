@@ -650,7 +650,7 @@ private fun BottomActions(
             summaryActions -> Column(Modifier.align(Alignment.Center), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Surface(
                     onClick = onPlayTop,
-                    shape = RoundedCornerShape(24.dp),
+                    shape = MaterialTheme.shapes.extraLarge,
                     color = RecapInk.primary,
                     modifier = Modifier.fillMaxWidth().height(48.dp),
                 ) {
@@ -680,7 +680,7 @@ private fun GlassPill(label: String, icon: ImageVector?, onClick: () -> Unit, mo
     Surface(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(24.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         color = RecapInk.glass,
         border = BorderStroke(1.dp, RecapInk.glassBorder),
         modifier = modifier.height(44.dp),

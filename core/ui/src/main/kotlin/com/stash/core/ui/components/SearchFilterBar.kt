@@ -86,7 +86,7 @@ fun SearchFilterBar(
         keyboardActions = KeyboardActions(
             onDone = { keyboardController?.hide() },
         ),
-        shape = RoundedCornerShape(12.dp),
+        shape = MaterialTheme.shapes.medium,
         colors = TextFieldDefaults.colors(
             focusedContainerColor = extendedColors.glassBackground,
             unfocusedContainerColor = extendedColors.glassBackground,

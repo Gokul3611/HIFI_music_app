@@ -236,7 +236,7 @@ fun MixBuilderScreen(
                 onClick = viewModel::save,
                 enabled = state.canSave,
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(24.dp),
+                shape = MaterialTheme.shapes.extraLarge,
                 // The button's own ink (onPrimary): white was only right on the old purple.
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.primary,
@@ -311,7 +311,7 @@ private fun MixChip(
     val primary = MaterialTheme.colorScheme.primary
     val contentColor = if (selected) primary else StashTheme.extendedColors.textTertiary
     Surface(
-        shape = RoundedCornerShape(18.dp),
+        shape = MaterialTheme.shapes.large,
         color = if (selected) primary.copy(alpha = 0.14f) else Color.Transparent,
         border = BorderStroke(
             1.dp,

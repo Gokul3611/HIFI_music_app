@@ -357,7 +357,7 @@ private fun SearchBar(
             }
         },
         singleLine = true,
-        shape = RoundedCornerShape(28.dp),
+        shape = MaterialTheme.shapes.extraLarge,
         colors = OutlinedTextFieldDefaults.colors(
             focusedContainerColor = tonal,
             unfocusedContainerColor = tonal,

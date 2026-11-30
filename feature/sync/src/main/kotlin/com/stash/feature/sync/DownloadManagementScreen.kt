@@ -318,7 +318,7 @@ private fun DownloadRowCard(
 ) {
     val extendedColors = StashTheme.extendedColors
     Surface(
-        shape = RoundedCornerShape(14.dp),
+        shape = MaterialTheme.shapes.large,
         color = extendedColors.glassBackground,
         border = androidx.compose.foundation.BorderStroke(0.5.dp, extendedColors.glassBorder),
     ) {

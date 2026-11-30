@@ -19,38 +19,34 @@ val StashError = Color(0xFFEF4444)
 val StashWarning = Color(0xFFF59E0B)
 val StashSuccess = Color(0xFF10B981)
 
-// ── Dark theme palette ─────────────────────────────────────────────────────
-val StashBackground = Color(0xFF06060C)
-val StashSurface = Color(0xFF0D0D18)
-val StashElevatedSurface = Color(0xFF1A1A2E)
+// ── Dark theme palette (Cards Rule 6: higher is lighter, neutral ramp) ─────
+val StashBackground = Color(0xFF0A0A0D)
+val StashSurface = Color(0xFF141419)
+val StashElevatedSurface = Color(0xFF1E1E26)
 
 // ── AMOLED (pure-black dark) ───────────────────────────────────────────────
 // Backgrounds and surfaces go to true #000000 so OLED pixels switch off;
 // only the raised-container tier keeps a dim lift for hierarchy.
-val StashAmoledSurfaceHigh = Color(0xFF14141E)
-val StashTextPrimary = Color(0xFFE8E8F0)
-val StashTextSecondary = Color(0xFFA0A0B8)
-val StashTextTertiary = Color(0xFF606078)
+val StashAmoledSurfaceHigh = Color(0xFF14141A)
+val StashTextPrimary = Color(0xFFF4F4F6)
+val StashTextSecondary = Color(0xFFA1A1AA)
+val StashTextTertiary = Color(0xFF71717A)
 val StashGlassBackground = Color(0x0AFFFFFF)
 val StashGlassBackgroundHover = Color(0x14FFFFFF)
-val StashGlassBorder = Color(0x0FFFFFFF)
-val StashGlassBorderBright = Color(0x24FFFFFF)
+val StashGlassBorder = Color(0x12FFFFFF)
+val StashGlassBorderBright = Color(0x26FFFFFF)
 
-// ── Light theme palette (cream / lavender, preserves brand purple) ─────────
-//
-// Design goal: not a generic "white background + colored accents" light mode.
-// Instead, a warm cream/lavender base that echoes the dark theme's purple
-// saturation and keeps the premium feel.
-val StashBackgroundLight = Color(0xFFF6F3FF)      // soft lavender-tinted white
-val StashSurfaceLight = Color(0xFFFFFFFF)          // pure white cards stand out
-val StashElevatedSurfaceLight = Color(0xFFEEE7FC)  // subtle purple wash for raised elements
-val StashTextPrimaryLight = Color(0xFF1A0B2E)      // deep aubergine, high contrast
-val StashTextSecondaryLight = Color(0xFF5B4680)    // muted purple-gray for secondary text
-val StashTextTertiaryLight = Color(0xFF8B7AB0)     // lightest tier, for metadata
-val StashGlassBackgroundLight = Color(0x0F7C3AED)  // 6% purple tint on white
-val StashGlassBackgroundHoverLight = Color(0x1A7C3AED)
-val StashGlassBorderLight = Color(0x1F7C3AED)      // 12% purple for subtle borders
-val StashGlassBorderBrightLight = Color(0x337C3AED)
+// ── Light theme palette (Cards: neutral grey canvas + pure white cards) ───
+val StashBackgroundLight = Color(0xFFF5F5F7)      // quiet neutral grey canvas (bg-canvas)
+val StashSurfaceLight = Color(0xFFFFFFFF)          // pure white cards (bg-surface)
+val StashElevatedSurfaceLight = Color(0xFFFAFAFC)  // raised controls on cards (bg-raised)
+val StashTextPrimaryLight = Color(0xFF111114)      // high-contrast neutral ink (text-fg)
+val StashTextSecondaryLight = Color(0xFF52525B)    // muted neutral secondary (text-fg-muted)
+val StashTextTertiaryLight = Color(0xFF71717A)     // subtle metadata/icons (text-fg-subtle)
+val StashGlassBackgroundLight = Color(0xFFFFFFFF)  // crisp white card fill
+val StashGlassBackgroundHoverLight = Color(0xFFF4F4F5)
+val StashGlassBorderLight = Color(0x14000000)      // 8% neutral hairline divider
+val StashGlassBorderBrightLight = Color(0x24000000)
 
 @Immutable
 data class StashExtendedColors(

@@ -973,8 +973,8 @@ private fun AccountCardFor(card: AccountCardSpec, modifier: Modifier) {
 private fun AddAccountTile(missingSpotify: Boolean, onClick: () -> Unit, modifier: Modifier) {
     Column(
         modifier = modifier
-            .clip(RoundedCornerShape(18.dp))
-            .border(1.dp, StashTheme.extendedColors.glassBorder, RoundedCornerShape(18.dp))
+            .clip(MaterialTheme.shapes.large)
+            .border(1.dp, StashTheme.extendedColors.glassBorder, MaterialTheme.shapes.large)
             .clickable(onClick = onClick)
             .padding(12.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),

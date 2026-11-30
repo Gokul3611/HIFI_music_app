@@ -68,7 +68,7 @@ import kotlinx.coroutines.flow.distinctUntilChanged
 
 /** A tile's height (Mochy Music's 76 dp): two lines of title fit, and the covers stand their full height in it. */
 private val TileHeight = 76.dp
-private val TileShape = RoundedCornerShape(14.dp)
+private val TileShape = RoundedCornerShape(13.dp)
 
 /** The two fanned covers' box at the tile's right edge, and each cover's corners. */
 private val CoversWidth = 84.dp

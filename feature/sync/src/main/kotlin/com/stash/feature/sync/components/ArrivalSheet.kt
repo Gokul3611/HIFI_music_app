@@ -113,7 +113,7 @@ internal fun ArrivalSheet(
             Button(
                 onClick = { onChoose(streamEverything) },
                 modifier = Modifier.fillMaxWidth().height(56.dp),
-                shape = RoundedCornerShape(28.dp),
+                shape = MaterialTheme.shapes.extraLarge,
                 colors = ButtonDefaults.buttonColors(
                     containerColor = MaterialTheme.colorScheme.onSurface,
                     contentColor = MaterialTheme.colorScheme.surface,
@@ -140,7 +140,7 @@ private fun ArrivalOption(
     art: @Composable () -> Unit,
     onClick: () -> Unit,
 ) {
-    val shape = RoundedCornerShape(22.dp)
+    val shape = MaterialTheme.shapes.extraLarge
     val primary = MaterialTheme.colorScheme.primary
     Row(
         modifier = Modifier

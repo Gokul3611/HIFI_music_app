@@ -82,12 +82,12 @@ fun SyncHeroCard(
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = Color.Transparent,
-        shape = RoundedCornerShape(18.dp),
+        shape = MaterialTheme.shapes.large,
         border = BorderStroke(1.dp, purple.copy(alpha = 0.35f)),
     ) {
         Column(
             modifier = Modifier
-                .background(gradient, RoundedCornerShape(18.dp))
+                .background(gradient, MaterialTheme.shapes.large)
                 .padding(18.dp),
         ) {
             Row(

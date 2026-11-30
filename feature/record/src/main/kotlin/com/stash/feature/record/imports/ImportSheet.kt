@@ -298,7 +298,7 @@ private fun HowItWorks(
 /** One way in (ImportFlow.svelte's `spe-way`): its mark, its name, what it brings, how long it takes; it opens its steps. */
 @Composable
 private fun WayCard(icon: ImageVector, name: String, what: String, time: String, waiting: Boolean, open: Boolean, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(14.dp)
+    val shape = MaterialTheme.shapes.large
     Row(
         Modifier
             .fillMaxWidth()
@@ -634,9 +634,9 @@ private fun LikesSwitch(detail: String, on: Boolean, onChange: (Boolean) -> Unit
 private fun Figure(n: String, word: String, size: TextStyle, modifier: Modifier = Modifier) {
     Column(
         modifier
-            .clip(RoundedCornerShape(14.dp))
+            .clip(MaterialTheme.shapes.large)
             .background(StashTheme.extendedColors.glassBackground)
-            .border(1.dp, StashTheme.extendedColors.glassBorder, RoundedCornerShape(14.dp))
+            .border(1.dp, StashTheme.extendedColors.glassBorder, MaterialTheme.shapes.large)
             .padding(horizontal = 12.dp, vertical = 12.dp)
             .semantics(mergeDescendants = true) { },
     ) {

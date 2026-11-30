@@ -73,14 +73,14 @@ object ChromeGlassDefaults {
     /** --bar-bg with data-black (AMOLED): #000 at 78 %. */
     val TintAmoled = Color.Black.copy(alpha = 0.78f)
 
-    /** --bar-bg on light: white at 72 %. */
-    val TintLight = Color.White.copy(alpha = 0.72f)
+    /** --bar-bg on light: white at 86 %. */
+    val TintLight = Color.White.copy(alpha = 0.86f)
 
     /** --bar-ring on dark: white at 10 %. */
     val RingDark = Color.White.copy(alpha = 0.10f)
 
-    /** --bar-ring on light: #7c3aed at 14 %. */
-    val RingLight = Color(0xFF7C3AED).copy(alpha = 0.14f)
+    /** --bar-ring on light: neutral hairline at 8 %. */
+    val RingLight = Color.Black.copy(alpha = 0.08f)
 
     /** Below API 31 (no blur): the surface, nearly opaque. */
     const val FALLBACK_ALPHA = 0.95f

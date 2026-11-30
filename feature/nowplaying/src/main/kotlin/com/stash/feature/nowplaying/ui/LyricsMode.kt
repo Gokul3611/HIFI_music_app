@@ -473,7 +473,7 @@ internal fun LyricsMenuButton(
         DropdownMenu(
             expanded = open,
             onDismissRequest = { open = false },
-            shape = RoundedCornerShape(14.dp),
+            shape = MaterialTheme.shapes.large,
             containerColor = com.stash.core.ui.theme.StashTheme.extendedColors.elevatedSurface,
         ) {
             if (items.offset) {

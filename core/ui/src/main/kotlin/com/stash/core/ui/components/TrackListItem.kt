@@ -42,6 +42,7 @@ import coil3.compose.AsyncImage
 import com.stash.core.model.MusicSource
 import com.stash.core.model.Track
 import com.stash.core.ui.theme.StashTheme
+import com.stash.core.ui.theme.tabular
 
 /**
  * A reusable track row used in both the Library and Home screens.
@@ -268,7 +269,7 @@ private fun TrackListItemRow(
             )
             else -> Text(
                 text = trailingText ?: formatDuration(track.durationMs),
-                style = MaterialTheme.typography.bodySmall,
+                style = MaterialTheme.typography.bodySmall.tabular,
                 color = extendedColors.textTertiary,
             )
         }
