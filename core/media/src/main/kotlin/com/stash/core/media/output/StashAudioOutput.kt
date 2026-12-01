@@ -237,6 +237,10 @@ class StashAudioOutput(
         playing = true
         if (controller.mode == com.stash.core.data.prefs.HiResOutputMode.ESP32_WIFI_DIRECT) {
             inner.setVolume(0f)
+        } else if (bitPerfect) {
+            inner.setVolume(1f)
+        } else {
+            inner.setVolume(playerVolume)
         }
         controller.activate(this)
         super.play()
@@ -244,6 +248,7 @@ class StashAudioOutput(
 
     override fun pause() {
         playing = false
+        inner.setVolume(0f)
         super.pause()
     }
 
@@ -254,6 +259,9 @@ class StashAudioOutput(
         framesWritten = 0
         tail = null
         stopping = false
+        // Mute platform AudioTrack before flushing so Android HAL / speaker amp
+        // teardown never emits a skip/seek chirp.
+        inner.setVolume(0f)
         if (controller.mode == com.stash.core.data.prefs.HiResOutputMode.ESP32_WIFI_DIRECT) {
             Esp32SocketStreamer.clearPendingAudio()
         }
@@ -261,6 +269,11 @@ class StashAudioOutput(
         dsp.reset()
         volume.snapTo(playerVolume)
         super.flush()
+        when {
+            controller.mode == com.stash.core.data.prefs.HiResOutputMode.ESP32_WIFI_DIRECT -> inner.setVolume(0f)
+            bitPerfect -> inner.setVolume(1f)
+            playing -> inner.setVolume(playerVolume)
+        }
     }
 
     override fun setVolume(volume: Float) {

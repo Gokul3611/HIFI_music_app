@@ -22,6 +22,7 @@ struct AudioPacket {
     buf: Vec<u8>,
     len: usize,
     sample_rate_hz: u32,
+    flush_epoch: u64,
 }
 
 struct SharedQueue {
@@ -35,6 +36,8 @@ pub struct Esp32StreamerEngine {
     queue: Arc<(Mutex<SharedQueue>, Condvar)>,
     connected: Arc<AtomicBool>,
     generation: Arc<AtomicU64>,
+    flush_epoch: Arc<AtomicU64>,
+    flush_pending: Arc<AtomicBool>,
     host: Mutex<String>,
     port: Mutex<u16>,
     sender_thread: Mutex<Option<JoinHandle<()>>>,
@@ -63,6 +66,8 @@ impl Esp32StreamerEngine {
             )),
             connected: Arc::new(AtomicBool::new(false)),
             generation: Arc::new(AtomicU64::new(0)),
+            flush_epoch: Arc::new(AtomicU64::new(0)),
+            flush_pending: Arc::new(AtomicBool::new(false)),
             host: Mutex::new(String::from("192.168.4.1")),
             port: Mutex::new(8888),
             sender_thread: Mutex::new(None),
@@ -144,12 +149,23 @@ impl Esp32StreamerEngine {
         let queue_arc = Arc::clone(&self.queue);
         let connected_arc = Arc::clone(&self.connected);
         let gen_arc = Arc::clone(&self.generation);
+        let flush_epoch_arc = Arc::clone(&self.flush_epoch);
+        let flush_pending_arc = Arc::clone(&self.flush_pending);
         let host_owned = host.to_string();
 
         let handle = thread::Builder::new()
             .name("esp32-rust-tx".to_string())
             .spawn(move || {
-                Self::sender_loop(stream, host_owned, conn_gen, queue_arc, connected_arc, gen_arc);
+                Self::sender_loop(
+                    stream,
+                    host_owned,
+                    conn_gen,
+                    queue_arc,
+                    connected_arc,
+                    gen_arc,
+                    flush_epoch_arc,
+                    flush_pending_arc,
+                );
             })
             .map_err(|e| format!("Failed to spawn sender thread: {e}"))?;
 
@@ -183,19 +199,16 @@ impl Esp32StreamerEngine {
     }
 
     pub fn clear_pending(&self) {
-        {
-            let (lock, _) = &*self.queue;
-            let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
-            while let Some(pkt) = q.pending.pop_front() {
-                if q.pool.len() < QUEUE_CAPACITY {
-                    q.pool.push(pkt.buf);
-                }
+        self.flush_epoch.fetch_add(1, Ordering::AcqRel);
+        self.flush_pending.store(true, Ordering::Release);
+        let (lock, cvar) = &*self.queue;
+        let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+        while let Some(pkt) = q.pending.pop_front() {
+            if q.pool.len() < QUEUE_CAPACITY {
+                q.pool.push(pkt.buf);
             }
         }
-        let host = self.host.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        thread::spawn(move || {
-            let _ = Self::send_udp_command(&host, "FLUSH", 300);
-        });
+        cvar.notify_all();
     }
 
     /// Converts PCM directly into a pooled buffer and enqueues it for the native TCP sender.
@@ -259,6 +272,7 @@ impl Esp32StreamerEngine {
             return Some((0, new_gain));
         }
 
+        let epoch = self.flush_epoch.load(Ordering::Acquire);
         {
             let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
             if !q.closed {
@@ -266,6 +280,7 @@ impl Esp32StreamerEngine {
                     buf,
                     len: written,
                     sample_rate_hz,
+                    flush_epoch: epoch,
                 });
                 cvar.notify_one();
             }
@@ -273,6 +288,7 @@ impl Esp32StreamerEngine {
         Some((written, new_gain))
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn sender_loop(
         mut stream: TcpStream,
         host: String,
@@ -280,6 +296,8 @@ impl Esp32StreamerEngine {
         queue: Arc<(Mutex<SharedQueue>, Condvar)>,
         connected: Arc<AtomicBool>,
         gen_arc: Arc<AtomicU64>,
+        flush_epoch_arc: Arc<AtomicU64>,
+        flush_pending_arc: Arc<AtomicBool>,
     ) {
         let mut configured_rate = 0_u32;
         let (lock, cvar) = &*queue;
@@ -288,9 +306,13 @@ impl Esp32StreamerEngine {
             if gen_arc.load(Ordering::Acquire) != expected_gen {
                 break;
             }
+            if flush_pending_arc.swap(false, Ordering::AcqRel) {
+                let _ = Self::send_udp_command(&host, "FLUSH", 150);
+                configured_rate = 0;
+            }
             let packet = {
                 let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
-                while q.pending.is_empty() && !q.closed {
+                while q.pending.is_empty() && !q.closed && !flush_pending_arc.load(Ordering::Acquire) {
                     let (guard, _) = cvar
                         .wait_timeout(q, Duration::from_millis(250))
                         .unwrap_or_else(|e| e.into_inner());
@@ -302,12 +324,23 @@ impl Esp32StreamerEngine {
                 if q.closed || gen_arc.load(Ordering::Acquire) != expected_gen {
                     break;
                 }
+                if flush_pending_arc.load(Ordering::Acquire) {
+                    continue;
+                }
                 q.pending.pop_front()
             };
 
             let Some(pkt) = packet else {
                 continue;
             };
+            if pkt.flush_epoch != flush_epoch_arc.load(Ordering::Acquire) {
+                let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
+                if q.pool.len() < QUEUE_CAPACITY {
+                    q.pool.push(pkt.buf);
+                }
+                cvar.notify_one();
+                continue;
+            }
 
             if pkt.sample_rate_hz != configured_rate && pkt.sample_rate_hz > 0 {
                 let cmd = format!("RATE:{}", pkt.sample_rate_hz);
