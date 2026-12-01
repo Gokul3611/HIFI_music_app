@@ -1,12 +1,7 @@
 package com.stash.core.media.service
 
-import androidx.annotation.OptIn
-import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
-import androidx.media3.common.Player
-import androidx.media3.common.util.UnstableApi
-import java.util.IdentityHashMap
 
 /**
  * Strips NUL padding (common in malformed ID3 frames) and returns `null` when
@@ -43,39 +38,4 @@ internal fun resolveSafeMediaMetadata(base: MediaMetadata, currentItem: MediaIte
         if (safeDisplayTitle != null) setDisplayTitle(safeDisplayTitle)
         if (safeArtist != null) setArtist(safeArtist)
     }.build()
-}
-
-/**
- * Wraps the active [Player] handed to `MediaLibrarySession` so Android's
- * platform `MediaSession` (and thus the lockscreen media widget, Bluetooth AVRCP,
- * and notification provider) never receives a blank title from corrupt or empty
- * embedded container tags.
- */
-@OptIn(UnstableApi::class)
-internal class SessionMetadataPlayer(delegate: Player) : ForwardingPlayer(delegate) {
-
-    private val listenerWrappers = IdentityHashMap<Player.Listener, Player.Listener>()
-
-    override fun getMediaMetadata(): MediaMetadata =
-        resolveSafeMediaMetadata(super.getMediaMetadata(), currentMediaItem)
-
-    override fun addListener(listener: Player.Listener) {
-        val wrapper = synchronized(listenerWrappers) {
-            listenerWrappers.getOrPut(listener) {
-                object : Player.Listener by listener {
-                    override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
-                        listener.onMediaMetadataChanged(
-                            resolveSafeMediaMetadata(mediaMetadata, currentMediaItem),
-                        )
-                    }
-                }
-            }
-        }
-        super.addListener(wrapper)
-    }
-
-    override fun removeListener(listener: Player.Listener) {
-        val wrapper = synchronized(listenerWrappers) { listenerWrappers.remove(listener) }
-        super.removeListener(wrapper ?: listener)
-    }
 }

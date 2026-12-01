@@ -860,7 +860,7 @@ class StashPlaybackService : MediaLibraryService() {
             )
         }
 
-        val sessionBuilder = MediaLibrarySession.Builder(this, SessionMetadataPlayer(player), StashSessionCallback())
+        val sessionBuilder = MediaLibrarySession.Builder(this, player, StashSessionCallback())
             // #387: hand the platform session a throwaway copy of each artwork
             // bitmap so an Android-15 AOSP ROM recycling media3's shared cached
             // instance can't crash setMetadata. Wraps the default
@@ -1192,7 +1192,7 @@ class StashPlaybackService : MediaLibraryService() {
         master.addListener(browserQueueListener)
         refreshBrowserPhoneOnly()
         wrapper.addListener(castListener)
-        mediaSession?.player = SessionMetadataPlayer(wrapper)
+        mediaSession?.player = wrapper
         widgetFeed?.follow(wrapper)
         val idle = isPlayerIdle(wrapper.playWhenReady, wrapper.playbackState)
         castIdleSinceMs = if (idle) android.os.SystemClock.elapsedRealtime() else null
@@ -1272,7 +1272,7 @@ class StashPlaybackService : MediaLibraryService() {
         val master = crossfadeEngine?.masterPlayer
         master?.removeListener(browserQueueListener)
         if (master != null) {
-            mediaSession?.player = SessionMetadataPlayer(master)
+            mediaSession?.player = master
             widgetFeed?.follow(master)
             if (handoff.mediaItemIndex in 0 until master.mediaItemCount) {
                 master.seekTo(handoff.mediaItemIndex, handoff.positionMs)
@@ -1806,7 +1806,7 @@ class StashPlaybackService : MediaLibraryService() {
      */
     @OptIn(UnstableApi::class)
     private fun onCrossfadeSwap(newMaster: ExoPlayer) {
-        mediaSession?.player = SessionMetadataPlayer(newMaster)
+        mediaSession?.player = newMaster
         widgetFeed?.follow(newMaster)
         listenedPlayer?.removeListener(playerListener)
         newMaster.addListener(playerListener)
@@ -2426,7 +2426,7 @@ class StashPlaybackService : MediaLibraryService() {
                     }
                 }.also { m.addListener(it) }
             }
-            mediaSession?.player = SessionMetadataPlayer(wrapper)
+            mediaSession?.player = wrapper
             widgetFeed?.follow(wrapper)
             // Keep the notification (and so the foreground service) even while the one song is idle or failed.
             setShowNotificationForIdlePlayer(androidx.media3.session.MediaSessionService.SHOW_NOTIFICATION_FOR_IDLE_PLAYER_ALWAYS)
@@ -2445,7 +2445,7 @@ class StashPlaybackService : MediaLibraryService() {
             m.playWhenReady = false // the restored queue must come back paused, never auto-playing
             m.stop()
             m.clearMediaItems() // PlayerRepositoryImpl puts the user's own queue back on sessionEnds
-            mediaSession?.player = SessionMetadataPlayer(m)
+            mediaSession?.player = m
             widgetFeed?.follow(m)
             setCrossfadeSuspended(false)
             hiResOutputController.setBitPerfectHeld(false)
