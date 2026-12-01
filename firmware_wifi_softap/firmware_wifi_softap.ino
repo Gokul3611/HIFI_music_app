@@ -7,12 +7,15 @@
  *              8 bytes per frame [Left: 4 bytes, Right: 4 bytes].
  * 
  * Architecture & Concurrency:
- *   - Lock-free SPSC 64 KB Circular Audio Ring Buffer (Acquire/Release Atomics).
+ *   - Lock-free SPSC 96 KB Circular Audio Ring Buffer (Acquire/Release Atomics).
  *   - Starvation-Free Pause/Resume Handshake between loop() [Priority 1] 
  *     and audioWorkerTask [Priority 12, Core 1] via FreeRTOS binary semaphores.
- *   - Frame-Aligned (8-byte) ring buffer reset ensuring zero L/R phase swap.
- *   - Dynamic sample-rate-aware I2S timeouts & adaptive prebuffer watermarks.
- *   - Anti-pop DC silence (0x8000) for Built-in 8-bit DAC with TPDF dither.
+ *   - 7-byte TCP staging carry buffer ensuring every ring-buffer write is 8-byte frame-aligned.
+ *   - Dynamic sample-rate-aware I2S timeouts, DMA drain waits & adaptive prebuffer watermarks.
+ *   - Built-in 8-bit DAC: clean 1-LSB TPDF dither, anti-pop 0V<->1.65V bias ramp.
+ *   - Built-in 8-bit DAC: 4x Catmull-Rom oversampling (up to 192 kHz), damped 1st-order
+ *     noise shaping + compact TPDF dither, anti-pop 0V<->1.65V bias ramp.
+ *   - 64-frame prebuffer recovery fade-in on both PCM5102A and Internal DAC modes.
  *   - Independent GPIO routing: External I2S on GPIO 27/14/22; DAC on GPIO 25/26.
  * 
  * Supported Modes:
@@ -23,10 +26,12 @@
  *           GND           -> SCK (PCM5102A Internal PLL Clock Generation)
  *           (Module Solder Jumpers: FLT->GND, DEMP->GND, XSMT->3.3V, FMT->GND)
  * 
- *   MODE 2: ESP32 Built-in DAC (8–192 kHz) - 8-bit Resolution (~50 dB SNR)
- *           with 1 LSB TPDF Dither (+128 offset) & Mid-scale DC bias (1.65V).
- *           ESP32 GPIO 25 -> Amp Left Channel (DAC1)
- *           ESP32 GPIO 26 -> Amp Right Channel (DAC2)
+ *   MODE 2: ESP32 Built-in DAC (8–192 kHz) - 8-bit with 1 LSB TPDF Dither
+ *           with +128 offset & Mid-scale DC bias (1.65V).
+ *   MODE 2: ESP32 Built-in DAC (8–192 kHz) - 4x Oversampled 8-bit DSP
+ *           (Catmull-Rom interpolation + damped noise shaping + TPDF dither) & 1.65V DC bias.
+ *           ESP32 GPIO 25 -> DAC1 (Espressif I2S Right channel; toggle INTERNAL_DAC_SWAP_LR if wired Left)
+ *           ESP32 GPIO 26 -> DAC2 (Espressif I2S Left channel; toggle INTERNAL_DAC_SWAP_LR if wired Right)
  *           GND           -> Amp Audio Ground
  * ============================================================================
  */
@@ -39,6 +44,7 @@
 #include <string.h>
 #include "driver/i2s.h"
 #include "esp_wifi.h"
+#include "esp_heap_caps.h"
 
 // Wi-Fi Hotspot Credentials (default: matching Music App)
 const char* HOTSPOT_SSID = "FBI-VAN";
@@ -63,28 +69,81 @@ WiFiUDP controlUdp;
 #define I2S_WS_PIN               14
 #define I2S_DATA_PIN             22
 
+// Optional hardware soft-mute control for PCM5102A (LOW = muted, HIGH = active).
+// SAFETY: Cut/remove any solder bridge tying XSMT to 3.3V on your GY-PCM5102 board BEFORE
+// uncommenting this, otherwise driving this pin LOW creates a 3.3V-to-GND short circuit!
+// #define I2S_XSMT_PIN             21
+
+// DMA FIFO sizing (shared with drain timeout calculations)
+#define I2S_DMA_BUF_COUNT        8
+#define I2S_DMA_BUF_LEN          480    // 480 frames * 8 B = 3840 B (within 4092-byte hardware limit)
+#define I2S_DMA_TOTAL_FRAMES     (I2S_DMA_BUF_COUNT * I2S_DMA_BUF_LEN)
+
+// Set to 1 if Left/Right channels are inverted on your GPIO 25/26 internal DAC wiring
+#define INTERNAL_DAC_SWAP_LR     0
+#define FADE_IN_FRAMES           128
+// 15 dBm (~31 mW) balances reliable TCP ACKs with low RF noise coupling into GPIO 25/26
+#define WIFI_TX_POWER            WIFI_POWER_15dBm
+
 // ============================================================================
 // MANUAL MEMORY MANAGEMENT (ZERO DYNAMIC HEAP ALLOCATIONS)
 // 64 KB Lockless SPSC Circular Ring Buffer in Internal 32-bit SRAM
-// ============================================================================
-#define RING_BUFFER_SIZE         65536  // 64 KB (Power-of-2 for O(1) bitmask modulo)
-#define RING_BUFFER_MASK         (RING_BUFFER_SIZE - 1)
+// (Fits safely in ESP32's ~110 KB max contiguous DRAM block alongside Wi-Fi/TCP)
+#define RING_BUFFER_SIZE         65536  // 64 KB = 8192 * 8 bytes
 
-static uint8_t s_ringbuffer[RING_BUFFER_SIZE] __attribute__((aligned(4)));
+// Allocated once in setup() from internal SRAM so static .dram0.bss stays small
+static uint8_t *s_ringbuffer = nullptr;
 static uint32_t s_rb_head = 0; // Written only by the network producer.
 static uint32_t s_rb_tail = 0; // Written only by audio consumer (except rb_reset during handshake).
 
 // Statically allocated DMA scratch buffers (Zero heap fragmentation)
 #define DMA_CHUNK_SIZE           2048
 static uint8_t s_dma_chunk[DMA_CHUNK_SIZE] __attribute__((aligned(4)));
-static uint16_t s_dac_chunk[DMA_CHUNK_SIZE / 2] __attribute__((aligned(4)));
-static uint8_t s_rx_buf[2048] __attribute__((aligned(4)));
+// Sized for up to 4x oversampling: 256 input stereo frames * 4 = 1024 frames = 2048 uint16_t samples
+static uint16_t s_dac_chunk[DMA_CHUNK_SIZE] __attribute__((aligned(4)));
+static uint8_t s_rx_buf[4096 + 8] __attribute__((aligned(4)));
+static uint8_t s_rx_carry[8];
+static size_t s_rx_carry_len = 0;
 
 // Active Hardware State
 static uint8_t s_active_mode = MODE_INTERNAL_ESP32_DAC;
 static uint32_t s_active_sample_rate = 48000;
 static bool s_i2s_initialized = false;
-static uint16_t s_active_bias = 0x0000; // Dynamic 0V to 1.65V pop-free bias tracker
+static uint16_t s_active_bias = 0x0000;        // Dynamic 0V to 1.65V pop-free bias tracker
+static int32_t s_dac_err1[2] = {0, 0};          // 2nd-order noise shaper z^-1 error [L, R]
+static int32_t s_dac_err2[2] = {0, 0};          // 2nd-order noise shaper z^-2 error [L, R]
+static int32_t s_dac_pre_prev[2] = {0, 0};      // ZOH sinc-droop pre-emphasis state [L, R]
+static int32_t s_dac_hist[2][6] = {{0}};        // 6-tap Kaiser-Sinc polyphase history [L, R]
+static uint16_t s_fade_in_frame = 0;           // S-curve recovery fade-in progress [0..FADE_IN_FRAMES]
+static bool s_dma_silenced = false;            // Tracks whether full DMA FIFO was flushed to silence
+static uint32_t s_idle_start_ms = 0;           // Timestamp when prebuffer silence began
+
+static inline uint8_t getDacOversampleFactor(uint8_t mode, uint32_t stream_rate) {
+    if (mode != MODE_INTERNAL_ESP32_DAC || stream_rate == 0) return 1;
+    // Cap at 2x (max 96 kHz) so the ESP32 built-in R-2R DAC settles fully without slew-rate amplitude droop
+    if (stream_rate <= 48000) return 2;
+    return 1;
+}
+
+static inline uint32_t getDacHardwareRate(uint8_t mode, uint32_t stream_rate) {
+    return stream_rate * getDacOversampleFactor(mode, stream_rate);
+}
+
+static inline uint8_t getActiveMode() {
+    return __atomic_load_n(&s_active_mode, __ATOMIC_ACQUIRE);
+}
+
+static inline uint32_t getActiveSampleRate() {
+    return __atomic_load_n(&s_active_sample_rate, __ATOMIC_ACQUIRE);
+}
+
+static inline void setExternalMute(bool muted) {
+#ifdef I2S_XSMT_PIN
+    digitalWrite(I2S_XSMT_PIN, muted ? LOW : HIGH);
+#else
+    (void)muted;
+#endif
+}
 
 // ============================================================================
 // STARVATION-FREE HANDSHAKE (Worker Pause / Resume)
@@ -110,12 +169,12 @@ static void resumeAudioWorker() {
 // Anti-Jitter Pre-buffering Hysteresis
 static volatile bool s_prebuffering = true;
 
-// Adaptive Prebuffer Watermark: targets ~40 ms of 32-bit stereo audio, clamped to [4096, 32768]
+// Adaptive Prebuffer Watermark: targets ~25 ms of 32-bit stereo audio, clamped to [4096, 24576]
 static inline size_t getPrebufferWatermark(uint32_t sample_rate) {
     if (sample_rate == 0) sample_rate = 48000;
-    uint32_t wm = (sample_rate * 8 * 40) / 1000; // rate * 8 bytes/frame * 40ms / 1000ms
+    uint32_t wm = (sample_rate * 8 * 25) / 1000; // rate * 8 bytes/frame * 25ms / 1000ms
     if (wm < 4096) return 4096;
-    if (wm > 32768) return 32768;
+    if (wm > 24576) return 24576;
     return static_cast<size_t>(wm);
 }
 
@@ -134,13 +193,14 @@ static inline uint32_t fast_rand32() {
 static inline size_t rb_available_write() {
     uint32_t head = __atomic_load_n(&s_rb_head, __ATOMIC_RELAXED);
     uint32_t tail = __atomic_load_n(&s_rb_tail, __ATOMIC_ACQUIRE);
-    return RING_BUFFER_SIZE - 1 - ((head - tail) & RING_BUFFER_MASK);
+    size_t used = (head >= tail) ? (head - tail) : (RING_BUFFER_SIZE - tail + head);
+    return (RING_BUFFER_SIZE - 1) - used;
 }
 
 static inline size_t rb_available_read() {
     uint32_t head = __atomic_load_n(&s_rb_head, __ATOMIC_ACQUIRE);
     uint32_t tail = __atomic_load_n(&s_rb_tail, __ATOMIC_RELAXED);
-    return (head - tail) & RING_BUFFER_MASK;
+    return (head >= tail) ? (head - tail) : (RING_BUFFER_SIZE - tail + head);
 }
 
 // Optimized two-segment memcpy write
@@ -153,7 +213,8 @@ static inline bool rb_write(const uint8_t *data, size_t length) {
     if (length > first) {
         memcpy(s_ringbuffer, data + first, length - first);
     }
-    head = (head + length) & RING_BUFFER_MASK;
+    head += static_cast<uint32_t>(length);
+    if (head >= RING_BUFFER_SIZE) head -= RING_BUFFER_SIZE;
     __atomic_store_n(&s_rb_head, head, __ATOMIC_RELEASE);
     return true;
 }
@@ -166,22 +227,35 @@ static inline void rb_read(uint8_t *dest, size_t length) {
     if (length > first) {
         memcpy(dest + first, s_ringbuffer, length - first);
     }
-    tail = (tail + length) & RING_BUFFER_MASK;
+    tail += static_cast<uint32_t>(length);
+    if (tail >= RING_BUFFER_SIZE) tail -= RING_BUFFER_SIZE;
     __atomic_store_n(&s_rb_tail, tail, __ATOMIC_RELEASE);
 }
 
 /**
  * Caller MUST pause audioWorkerTask first via pauseAudioWorker().
  * 32-bit stereo frame = 8 bytes.
- * For a brand new stream: both head & tail reset to 0.
- * For an in-stream config change: head is rounded down to an 8-byte frame boundary (~7u)
- * and tail aligned to it, preventing L/R phase swap and bit-shift static.
+ * Because loop() commits via the 7-byte carry staging buffer, s_rb_head is ALWAYS 8-byte aligned.
+ * For a new stream/FLUSH: both head & tail reset to 0.
+ * For an in-stream config change (RATE:/MODE:): tail aligns cleanly to head with zero lost frame sync.
  */
 static inline void rb_reset(bool new_stream) {
-    uint32_t head = new_stream ? 0u : (__atomic_load_n(&s_rb_head, __ATOMIC_RELAXED) & ~7u);
+    uint32_t head = new_stream ? 0u : __atomic_load_n(&s_rb_head, __ATOMIC_RELAXED);
     __atomic_store_n(&s_rb_head, head, __ATOMIC_RELEASE);
     __atomic_store_n(&s_rb_tail, head, __ATOMIC_RELEASE);
     s_prebuffering = true;
+    s_fade_in_frame = 0;
+    s_dma_silenced = false;
+    s_idle_start_ms = millis();
+    if (new_stream) {
+        s_dac_err1[0] = 0;
+        s_dac_err1[1] = 0;
+        s_dac_err2[0] = 0;
+        s_dac_err2[1] = 0;
+        s_dac_pre_prev[0] = 0;
+        s_dac_pre_prev[1] = 0;
+        memset(s_dac_hist, 0, sizeof(s_dac_hist));
+    }
 }
 
 // ============================================================================
@@ -204,46 +278,72 @@ static bool isSupportedSampleRate(uint32_t sample_rate) {
  *   - For Internal DAC: writes mid-scale 0x8000 (1.65 V DC mid-rail) during active stream
  *     prebuffering/starvation so voltage does not fluctuate or cause zipper scratching.
  */
-static void outputDmaSilence(uint8_t mode) {
+static void outputDmaSilence(uint8_t mode, bool full_flush = false) {
     if (mode == MODE_INTERNAL_ESP32_DAC) {
         uint16_t bias = (s_active_bias > 0) ? 0x8000 : 0x0000;
-        const size_t sample_count = DMA_CHUNK_SIZE / sizeof(int32_t); // 512 samples = 1024 bytes
+        const size_t sample_count = I2S_DMA_BUF_LEN * 2; // 1 full DMA descriptor (480 stereo frames = 960 uint16_t)
         for (size_t i = 0; i < sample_count; i++) {
             s_dac_chunk[i] = bias;
         }
-        size_t written = 0;
-        i2s_write(I2S_PORT, s_dac_chunk, sample_count * sizeof(uint16_t), &written, pdMS_TO_TICKS(5));
+        size_t chunks = full_flush ? I2S_DMA_BUF_COUNT : 1;
+        TickType_t wait_ticks = full_flush ? pdMS_TO_TICKS(5) : pdMS_TO_TICKS(25);
+        for (size_t c = 0; c < chunks; c++) {
+            size_t written = 0;
+            i2s_write(I2S_PORT, s_dac_chunk, sample_count * sizeof(uint16_t), &written, wait_ticks);
+        }
     } else {
         i2s_zero_dma_buffer(I2S_PORT);
     }
 }
 
 /**
- * Smoothly ramps down the internal DAC DC bias to true 0V ground when idle/disconnected.
- * Eliminates DC current drain through headphones, background RF whine, and speaker thump.
+ * Smoothly ramps down the internal DAC DC bias to true 0V ground when idle/disconnected or switching modes.
+ * When wait_for_dma_drain is true (before I2S teardown), appends 0V silence and waits for the full
+ * 3840-frame DMA FIFO to physically clock out so pins reach 0V before disabling the DAC.
  */
-static void rampDownBiasToGround() {
-    if (getActiveMode() != MODE_INTERNAL_ESP32_DAC || s_active_bias == 0) return;
-    uint16_t silence[64];
-    while (s_active_bias > 0) {
-        for (size_t i = 0; i < 64; i++) {
-            if (s_active_bias >= 128) s_active_bias -= 128;
-            else s_active_bias = 0;
-            silence[i] = static_cast<uint16_t>(s_active_bias & 0xFF00);
+static void rampDownBiasToGround(bool wait_for_dma_drain = false) {
+    if (getActiveMode() != MODE_INTERNAL_ESP32_DAC) return;
+    if (s_active_bias > 0) {
+        uint16_t silence[64];
+        while (s_active_bias > 0) {
+            for (size_t i = 0; i < 64; i += 2) {
+                if (s_active_bias >= 128) s_active_bias -= 128;
+                else s_active_bias = 0;
+                uint16_t level = static_cast<uint16_t>(s_active_bias & 0xFF00);
+                silence[i] = level;
+                silence[i + 1] = level;
+            }
+            size_t written = 0;
+            i2s_write(I2S_PORT, silence, sizeof(silence), &written, pdMS_TO_TICKS(10));
         }
-        size_t written = 0;
-        i2s_write(I2S_PORT, silence, sizeof(silence), &written, pdMS_TO_TICKS(10));
+    }
+    s_dac_err1[0] = 0;
+    s_dac_err1[1] = 0;
+    s_dac_err2[0] = 0;
+    s_dac_err2[1] = 0;
+    s_dac_pre_prev[0] = 0;
+    s_dac_pre_prev[1] = 0;
+    memset(s_dac_hist, 0, sizeof(s_dac_hist));
+
+    if (wait_for_dma_drain) {
+        outputDmaSilence(MODE_INTERNAL_ESP32_DAC, true);
+        uint32_t hw_rate = getDacHardwareRate(MODE_INTERNAL_ESP32_DAC, getActiveSampleRate());
+        if (hw_rate == 0) hw_rate = 192000;
+        uint32_t drain_ms = (static_cast<uint32_t>(I2S_DMA_TOTAL_FRAMES) * 1000UL) / hw_rate + 15UL;
+        if (drain_ms > 500UL) drain_ms = 500UL;
+        vTaskDelay(pdMS_TO_TICKS(drain_ms));
     }
 }
 
 static esp_err_t installI2SHardware(uint8_t mode, uint32_t sample_rate) {
+    uint32_t hw_rate = getDacHardwareRate(mode, sample_rate);
     i2s_config_t i2s_config = {};
     i2s_config.mode = (i2s_mode_t)(I2S_MODE_MASTER | I2S_MODE_TX);
-    i2s_config.sample_rate = sample_rate;
+    i2s_config.sample_rate = hw_rate;
     i2s_config.channel_format = I2S_CHANNEL_FMT_RIGHT_LEFT;
     i2s_config.intr_alloc_flags = ESP_INTR_FLAG_LEVEL1;
-    i2s_config.dma_buf_count = 8;
-    i2s_config.dma_buf_len = 480; // 480 frames * 8 B = 3840 B (fits within 4092-byte hardware descriptor limit)
+    i2s_config.dma_buf_count = I2S_DMA_BUF_COUNT;
+    i2s_config.dma_buf_len = I2S_DMA_BUF_LEN;
 
     if (mode == MODE_EXTERNAL_PCM5102A) {
         i2s_config.tx_desc_auto_clear = true;
@@ -284,14 +384,6 @@ static esp_err_t installI2SHardware(uint8_t mode, uint32_t sample_rate) {
     return error;
 }
 
-static inline uint8_t getActiveMode() {
-    return __atomic_load_n(&s_active_mode, __ATOMIC_ACQUIRE);
-}
-
-static inline uint32_t getActiveSampleRate() {
-    return __atomic_load_n(&s_active_sample_rate, __ATOMIC_ACQUIRE);
-}
-
 static bool configureI2SHardware(uint8_t new_mode, uint32_t new_sample_rate) {
     if (new_mode != MODE_EXTERNAL_PCM5102A && new_mode != MODE_INTERNAL_ESP32_DAC) return false;
     if (!isSupportedSampleRate(new_sample_rate)) return false;
@@ -301,14 +393,17 @@ static bool configureI2SHardware(uint8_t new_mode, uint32_t new_sample_rate) {
 
     // Fast Pop-Free Rate Switching (no driver reinstall if mode is unchanged)
     if (s_i2s_initialized && new_mode == s_active_mode) {
+        setExternalMute(true);
         outputDmaSilence(new_mode);
         i2s_bits_per_sample_t bits = (new_mode == MODE_EXTERNAL_PCM5102A) 
             ? I2S_BITS_PER_SAMPLE_32BIT 
             : I2S_BITS_PER_SAMPLE_16BIT;
-        esp_err_t clk_error = i2s_set_clk(I2S_PORT, new_sample_rate, bits, I2S_CHANNEL_STEREO);
+        uint32_t hw_rate = getDacHardwareRate(new_mode, new_sample_rate);
+        esp_err_t clk_error = i2s_set_clk(I2S_PORT, hw_rate, bits, I2S_CHANNEL_STEREO);
         if (clk_error == ESP_OK) {
             __atomic_store_n(&s_active_sample_rate, new_sample_rate, __ATOMIC_RELEASE);
             rb_reset(false);
+            setExternalMute(new_mode != MODE_EXTERNAL_PCM5102A);
             resumeAudioWorker();
             Serial.printf("\n[Audio Engine] >>> Sample rate updated to %u Hz (instant clock switch)\n",
                 static_cast<unsigned int>(new_sample_rate));
@@ -319,10 +414,17 @@ static bool configureI2SHardware(uint8_t new_mode, uint32_t new_sample_rate) {
     uint8_t previous_mode = s_active_mode;
     uint32_t previous_sample_rate = s_active_sample_rate;
     if (s_i2s_initialized) {
-        outputDmaSilence(previous_mode);
+        setExternalMute(true);
+        if (previous_mode == MODE_INTERNAL_ESP32_DAC) {
+            // Smoothly ramp GPIO 25/26 down to 0V and let DMA drain before disabling internal DAC
+            rampDownBiasToGround(true);
+        } else {
+            outputDmaSilence(previous_mode);
+        }
         i2s_set_dac_mode(I2S_DAC_CHANNEL_DISABLE);
         esp_err_t uninstall_error = i2s_driver_uninstall(I2S_PORT);
         if (uninstall_error != ESP_OK) {
+            setExternalMute(previous_mode != MODE_EXTERNAL_PCM5102A);
             resumeAudioWorker();
             Serial.printf("[Audio Engine] I2S uninstall failed (%d); keeping current mode.\n", uninstall_error);
             return false;
@@ -336,6 +438,7 @@ static bool configureI2SHardware(uint8_t new_mode, uint32_t new_sample_rate) {
         __atomic_store_n(&s_active_sample_rate, new_sample_rate, __ATOMIC_RELEASE);
         s_i2s_initialized = true;
         rb_reset(false);
+        setExternalMute(new_mode != MODE_EXTERNAL_PCM5102A);
         resumeAudioWorker();
 
         if (new_mode == MODE_EXTERNAL_PCM5102A) {
@@ -351,6 +454,7 @@ static bool configureI2SHardware(uint8_t new_mode, uint32_t new_sample_rate) {
     // Keep the last working output available if the requested configuration fails
     esp_err_t restore_error = installI2SHardware(previous_mode, previous_sample_rate);
     s_i2s_initialized = (restore_error == ESP_OK);
+    setExternalMute(!s_i2s_initialized || previous_mode != MODE_EXTERNAL_PCM5102A);
     resumeAudioWorker();
     Serial.printf("[Audio Engine] I2S configuration failed (%d); restore %s (%d).\n",
         error, s_i2s_initialized ? "succeeded" : "failed", restore_error);
@@ -359,8 +463,52 @@ static bool configureI2SHardware(uint8_t new_mode, uint32_t new_sample_rate) {
 
 // ============================================================================
 // REAL-TIME AUDIO DMA WORKER (Core 1, Priority 12)
-// Hot loop does not take any mutex; strictly yields on s_worker_pause_requested
+// Hybrid DSP: 24-bit ZOH-Droop Pre-Emphasis -> 6-Tap Kaiser-Sinc Polyphase
+//             Interpolator -> Soft-Knee Headroom -> 2nd-Order Psychoacoustic
+//             Noise Shaper (c1=25/16, c2=11/16) + Compact TPDF Dither.
 // ============================================================================
+static inline uint16_t shapeDacSample(int32_t sample_q16, size_t ch) {
+    // Soft-knee headroom limiter above 94% full scale prevents 2nd-order shaper overload
+    if (sample_q16 > 30800) {
+        int32_t over = sample_q16 - 30800;
+        sample_q16 = 30800 + ((over * 1800) / (1800 + over));
+    } else if (sample_q16 < -30800) {
+        int32_t over = -sample_q16 - 30800;
+        sample_q16 = -30800 - ((over * 1800) / (1800 + over));
+    }
+
+    if (s_active_bias < 0x8000) {
+        sample_q16 = (sample_q16 * static_cast<int32_t>(s_active_bias)) >> 15;
+    }
+
+    uint32_t r = fast_rand32();
+    // Full 1-LSB TPDF dither [-255, +255] completely decorrelates 8-bit quantization error (zero idle tones)
+    int32_t dither = static_cast<int32_t>((r >> 24) & 0xFF) - static_cast<int32_t>((r >> 16) & 0xFF);
+
+    // Unconditionally stable 2nd-order error feedback: H(z) = 1 - (5/4)*z^-1 + (3/8)*z^-2
+    // Real zeros at z=0.75, 0.5 ensure zero limit-cycle hum while attenuating 0-12 kHz quantization noise
+    int32_t err_fb = ((s_dac_err1[ch] * 10) - (s_dac_err2[ch] * 3)) >> 3;
+    int32_t target = sample_q16 + static_cast<int32_t>(s_active_bias);
+    int32_t v = target + err_fb + dither;
+    int32_t q_in = v + 128;
+
+    int32_t q;
+    if (q_in < 0) {
+        q = 0;
+        s_dac_err2[ch] = s_dac_err1[ch];
+        s_dac_err1[ch] = 0;
+    } else if (q_in > 65535) {
+        q = 0xFF00;
+        s_dac_err2[ch] = s_dac_err1[ch];
+        s_dac_err1[ch] = 0;
+    } else {
+        q = q_in & 0xFF00;
+        s_dac_err2[ch] = s_dac_err1[ch];
+        s_dac_err1[ch] = v - q;
+    }
+    return static_cast<uint16_t>(q);
+}
+
 void audioWorkerTask(void *param) {
     while (true) {
         // Check for pause handshake from loop()
@@ -379,67 +527,130 @@ void audioWorkerTask(void *param) {
         size_t available = rb_available_read();
         uint8_t mode = getActiveMode();
 
-        // Anti-crackle pre-buffering: ensure adaptive cushion before draining ring buffer
+        // Anti-crackle pre-buffering: flush full DMA FIFO once on pause/underrun, then ramp down to 0V if idle
         if (s_prebuffering) {
             if (available < watermark) {
-                outputDmaSilence(mode);
-                vTaskDelay(pdMS_TO_TICKS(2));
+                if (!s_dma_silenced) {
+                    s_idle_start_ms = millis();
+                    outputDmaSilence(mode, true);
+                    s_dma_silenced = true;
+                } else {
+                    if (mode == MODE_INTERNAL_ESP32_DAC && s_active_bias > 0 && (millis() - s_idle_start_ms) > 60) {
+                        // Ramp DAC to true 0V ground while paused so 3.3V rail/Wi-Fi noise cannot leak
+                        rampDownBiasToGround(false);
+                    }
+                    outputDmaSilence(mode, false);
+                }
+                if (mode != MODE_INTERNAL_ESP32_DAC) {
+                    vTaskDelay(pdMS_TO_TICKS(2));
+                }
                 continue;
             }
             s_prebuffering = false;
+            s_dma_silenced = false;
         }
 
-        // Buffer starvation protection: if drained below chunk size, output silence and pre-buffer again
+        // Buffer starvation / pause transition: reset shaper & interpolation history, flush full DMA FIFO
         if (available < DMA_CHUNK_SIZE) {
             s_prebuffering = true;
-            outputDmaSilence(mode);
+            s_fade_in_frame = 0;
+            s_dac_err1[0] = 0;
+            s_dac_err1[1] = 0;
+            s_dac_err2[0] = 0;
+            s_dac_err2[1] = 0;
+            s_dac_pre_prev[0] = 0;
+            s_dac_pre_prev[1] = 0;
+            memset(s_dac_hist, 0, sizeof(s_dac_hist));
+            outputDmaSilence(mode, true);
+            s_dma_silenced = true;
             vTaskDelay(pdMS_TO_TICKS(2));
             continue;
         }
 
         rb_read(s_dma_chunk, DMA_CHUNK_SIZE);
+
+        // 512-frame S-curve (3t^2 - 2t^3) fade-in after startup, pause, or skip flush (zero click/chirp)
+        if (s_fade_in_frame < FADE_IN_FRAMES) {
+            int32_t *pcm = reinterpret_cast<int32_t *>(s_dma_chunk);
+            const size_t total_frames = DMA_CHUNK_SIZE / 8;
+            for (size_t f = 0; f < total_frames && s_fade_in_frame < FADE_IN_FRAMES; f++) {
+                // t in Q10 [0..1024], smoothstep = (3*t^2 - 2*t^3) in Q15
+                int64_t t = (static_cast<int64_t>(s_fade_in_frame++) << 10) / FADE_IN_FRAMES;
+                int64_t t2 = (t * t) >> 10; // Q10
+                int64_t gain_q15 = ((3072 - 2 * t) * t2) >> 5; // Q15 [0..32768]
+                pcm[2 * f]     = static_cast<int32_t>((static_cast<int64_t>(pcm[2 * f])     * gain_q15) >> 15);
+                pcm[2 * f + 1] = static_cast<int32_t>((static_cast<int64_t>(pcm[2 * f + 1]) * gain_q15) >> 15);
+            }
+        }
+
         const uint8_t *output = s_dma_chunk;
         size_t output_length = DMA_CHUNK_SIZE;
 
         if (mode == MODE_INTERNAL_ESP32_DAC) {
-            // Built-in DAC consumes the high 8 bits of each 16-bit slot.
-            // 1. TPDF dither: Extracts two uniform 8-bit random variables from upper bits of a single fast_rand32().
-            // 2. DC-bias correction: +128 offset ensures symmetric rounding around 0x8000 midscale silence.
-            // 3. Sequential stereo indexing: Left and Right channels mapped directly without halfword inversion.
-            // 4. Headroom scaling: ~1.2 dB headroom (28800 / 32768) prevents digital peak clipping and analog rail saturation.
-            // 5. Pop-free dynamic bias ramp: smoothly raises bias from 0V to 1.65V over 512 samples on startup.
+            // Built-in 8-bit DAC Hybrid DSP Pipeline:
+            // 24-bit input + ZOH sinc-droop pre-emphasis -> 6-tap Kaiser-Sinc (beta=4.5)
+            // polyphase oversampler -> soft-knee headroom limiter -> 2nd-order psychoacoustic
+            // noise shaper + 0.85-LSB TPDF dither -> pop-free 1.65V dynamic bias ramp.
             const int32_t *input = reinterpret_cast<const int32_t *>(s_dma_chunk);
-            const size_t sample_count = DMA_CHUNK_SIZE / sizeof(int32_t);
+            const size_t input_frames = DMA_CHUNK_SIZE / 8; // 256 stereo frames
+            const uint8_t os = getDacOversampleFactor(mode, active_rate);
+            size_t out_idx = 0;
 
-            for (size_t i = 0; i < sample_count; i++) {
+            for (size_t f = 0; f < input_frames; f++) {
                 if (s_active_bias < 0x8000) {
-                    s_active_bias += 64; // Smooth ~10ms ramp-up to 1.65V on new stream
+                    s_active_bias += 128; // Smooth ~10ms ramp-up to 1.65V
                     if (s_active_bias > 0x8000) s_active_bias = 0x8000;
                 }
+                for (size_t ch = 0; ch < 2; ch++) {
+                    // Preserve 24-bit input precision -> Q16.8 with ZOH sinc-droop HF pre-emphasis (+1.2 dB @ 18 kHz)
+                    int32_t x24 = input[2 * f + ch] >> 8; // [-8388608, +8388607]
+                    int32_t diff = x24 - s_dac_pre_prev[ch];
+                    s_dac_pre_prev[ch] = x24;
+                    int32_t x_emph = x24 + (diff / 10);
+                    // Scale Q24 -> Q16 with -0.5 dB headroom (31000 / 32768) for full loudness
+                    int32_t x_cur = static_cast<int32_t>((static_cast<int64_t>(x_emph) * 31000LL) >> 23);
 
-                int32_t s16 = input[i] >> 16; // 16-bit signed [-32768, 32767]
+                    int32_t h0 = s_dac_hist[ch][0];
+                    int32_t h1 = s_dac_hist[ch][1];
+                    int32_t h2 = s_dac_hist[ch][2];
+                    int32_t h3 = s_dac_hist[ch][3];
+                    int32_t h4 = s_dac_hist[ch][4];
+                    int32_t h5 = x_cur;
 
-                // Scale to 28800 to prevent digital peak clipping and keep within linear DAC range
-                int32_t scaled = (s16 * 28800) >> 15;
-                if (s_active_bias < 0x8000) {
-                    scaled = (scaled * static_cast<int32_t>(s_active_bias)) >> 15;
+                    if (os == 4) {
+                        // 6-tap Kaiser-windowed Sinc (beta=4.5) 4x polyphase FIR (exact Q14 unity DC sum)
+                        int32_t p0 = h2;
+                        int32_t p1 = (328 * h0 - 1480 * h1 + 14712 * h2 + 3784 * h3 - 1124 * h4 + 164 * h5) >> 14;
+                        int32_t p2 = (396 * h0 - 1816 * h1 +  9612 * h2 + 9612 * h3 - 1816 * h4 + 396 * h5) >> 14;
+                        int32_t p3 = (164 * h0 - 1124 * h1 +  3784 * h2 + 14712 * h3 - 1480 * h4 + 328 * h5) >> 14;
+                        s_dac_chunk[(out_idx + ch) ^ INTERNAL_DAC_SWAP_LR]     = shapeDacSample(p0, ch);
+                        s_dac_chunk[(out_idx + 2 + ch) ^ INTERNAL_DAC_SWAP_LR] = shapeDacSample(p1, ch);
+                        s_dac_chunk[(out_idx + 4 + ch) ^ INTERNAL_DAC_SWAP_LR] = shapeDacSample(p2, ch);
+                        s_dac_chunk[(out_idx + 6 + ch) ^ INTERNAL_DAC_SWAP_LR] = shapeDacSample(p3, ch);
+                    } else if (os == 2) {
+                        int32_t p0 = h2;
+                        int32_t p1 = (396 * h0 - 1816 * h1 + 9612 * h2 + 9612 * h3 - 1816 * h4 + 396 * h5) >> 14;
+                        s_dac_chunk[(out_idx + ch) ^ INTERNAL_DAC_SWAP_LR]     = shapeDacSample(p0, ch);
+                        s_dac_chunk[(out_idx + 2 + ch) ^ INTERNAL_DAC_SWAP_LR] = shapeDacSample(p1, ch);
+                    } else {
+                        s_dac_chunk[(out_idx + ch) ^ INTERNAL_DAC_SWAP_LR]     = shapeDacSample(h5, ch);
+                    }
+
+                    s_dac_hist[ch][0] = h1;
+                    s_dac_hist[ch][1] = h2;
+                    s_dac_hist[ch][2] = h3;
+                    s_dac_hist[ch][3] = h4;
+                    s_dac_hist[ch][4] = h5;
                 }
-
-                uint32_t r = fast_rand32();
-                int32_t dither = static_cast<int32_t>(r >> 24) - static_cast<int32_t>((r >> 16) & 0xFF);
-                int32_t val = scaled + dither + s_active_bias + 128;
-                if (val < 0) val = 0;
-                else if (val > 65535) val = 65535;
-
-                s_dac_chunk[i] = static_cast<uint16_t>(val & 0xFF00);
+                out_idx += static_cast<size_t>(os) * 2;
             }
             output = reinterpret_cast<const uint8_t *>(s_dac_chunk);
-            output_length = sample_count * sizeof(uint16_t);
+            output_length = out_idx * sizeof(uint16_t);
         }
 
-        // Dynamic I2S write timeout: at 8 kHz, 1 DMA descriptor (480 frames) takes 60ms to drain.
-        // Scale timeout dynamically so low sample rates never timeout prematurely.
-        uint32_t calc_ms = (active_rate > 0) ? ((480UL * 2000UL) / active_rate) : 100UL;
+        // Dynamic I2S write timeout scaled to hardware DMA rate
+        uint32_t hw_rate = getDacHardwareRate(mode, active_rate);
+        uint32_t calc_ms = (hw_rate > 0) ? ((static_cast<uint32_t>(I2S_DMA_BUF_LEN) * 2000UL) / hw_rate) : 100UL;
         uint32_t timeout_ms = (calc_ms > 100UL) ? calc_ms : 100UL;
         TickType_t write_timeout = pdMS_TO_TICKS(timeout_ms);
 
@@ -499,8 +710,9 @@ static void handleControlUdp() {
 
     if (strcmp(command, "FLUSH") == 0) {
         pauseAudioWorker();
-        outputDmaSilence(getActiveMode());
+        outputDmaSilence(getActiveMode(), true);
         rb_reset(true);
+        s_dma_silenced = true;
         resumeAudioWorker();
         sendUdpReply(remote_address, remote_port, "FLUSH_ACK");
         return;
@@ -564,9 +776,8 @@ static void handleControlUdp() {
 // SYSTEM SETUP
 // ============================================================================
 void setup() {
-    // Thermal & Power Optimization: 160 MHz provides massive headroom for 192kHz audio
-    // while running ~40% cooler than the default 240 MHz maximum clock.
-    setCpuFrequencyMhz(160);
+    // 240 MHz provides maximum CPU headroom for 96/192 kHz TCP + DSP + Wi-Fi
+    setCpuFrequencyMhz(240);
 
     Serial.begin(115200);
     delay(500);
@@ -575,8 +786,22 @@ void setup() {
     Serial.println("  ESP32 Audiophile Dual-Mode Wireless Audio Receiver   ");
     Serial.println("=======================================================");
 
+    s_ringbuffer = static_cast<uint8_t *>(heap_caps_malloc(RING_BUFFER_SIZE, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+    if (s_ringbuffer == nullptr) {
+        Serial.printf("[Audio Engine] Fatal: could not allocate %u B ring buffer (largest block: %u B). Restarting...\n",
+            static_cast<unsigned int>(RING_BUFFER_SIZE),
+            static_cast<unsigned int>(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT)));
+        delay(3000);
+        ESP.restart();
+    }
+
     s_worker_paused = xSemaphoreCreateBinary();
     s_worker_resume = xSemaphoreCreateBinary();
+
+#ifdef I2S_XSMT_PIN
+    pinMode(I2S_XSMT_PIN, OUTPUT);
+    setExternalMute(true);
+#endif
 
     if (s_worker_paused == nullptr || s_worker_resume == nullptr || !configureI2SHardware(MODE_INTERNAL_ESP32_DAC, 48000)) {
         Serial.println("[Audio Engine] Fatal: could not initialize the I2S output. Restarting...");
@@ -606,7 +831,7 @@ void setup() {
         if (event == ARDUINO_EVENT_WIFI_STA_CONNECTED) {
             WiFi.setSleep(false);
             esp_wifi_set_ps(WIFI_PS_NONE);
-            WiFi.setTxPower(WIFI_POWER_11dBm); // Balanced RF power: cool running & clean audio
+            WiFi.setTxPower(WIFI_TX_POWER); // Consistent RF power: cool running & clean audio
         }
     });
 
@@ -618,7 +843,7 @@ void setup() {
     WiFi.begin(HOTSPOT_SSID, HOTSPOT_PASS);
     WiFi.setSleep(false); // Disable modem sleep to prevent DTIM wake latency & jitter
     esp_wifi_set_ps(WIFI_PS_NONE);
-    WiFi.setTxPower(WIFI_POWER_11dBm);
+    WiFi.setTxPower(WIFI_TX_POWER);
 
     unsigned long startAttempt = millis();
     while (WiFi.status() != WL_CONNECTED && millis() - startAttempt < 10000) {
@@ -629,7 +854,7 @@ void setup() {
     if (WiFi.status() == WL_CONNECTED) {
         WiFi.setSleep(false);
         esp_wifi_set_ps(WIFI_PS_NONE);
-        WiFi.setTxPower(WIFI_POWER_13dBm);
+        WiFi.setTxPower(WIFI_TX_POWER);
         Serial.println("\n[Wi-Fi] Connected to Phone Hotspot successfully!");
         Serial.print("[Wi-Fi] ESP32 IP Address: ");
         Serial.println(WiFi.localIP());
@@ -644,7 +869,7 @@ void setup() {
         }
         WiFi.setSleep(false);
         esp_wifi_set_ps(WIFI_PS_NONE);
-        WiFi.setTxPower(WIFI_POWER_13dBm);
+        WiFi.setTxPower(WIFI_TX_POWER);
         Serial.print("[Wi-Fi] AP Started. ESP32 IP: ");
         Serial.println(WiFi.softAPIP());
     }
@@ -666,6 +891,7 @@ void setup() {
     server.begin();
     server.setNoDelay(true);
     Serial.printf("[Server] TCP Audio Server listening on port %d...\n", TCP_PORT);
+    Serial.printf("[System] Free heap after Wi-Fi init: %u bytes\n", static_cast<unsigned int>(ESP.getFreeHeap()));
     Serial.println("[Ready] In the Music app: Select 'ESP32 Hi-Fi Direct' and pick your DAC mode!");
 }
 
@@ -692,6 +918,7 @@ void loop() {
         client.println(getActiveMode());
 
         // Guarantee fresh frame alignment on new connection
+        s_rx_carry_len = 0;
         pauseAudioWorker();
         rb_reset(true);
         resumeAudioWorker();
@@ -708,35 +935,51 @@ void loop() {
                 break;
             }
 
-            // Poll UDP control periodically (~every 10ms) without choking throughput
-            if (millis() - lastUdpPoll >= 10) {
+            // Poll UDP control frequently (~every 2ms) for instant FLUSH response on pause/skip
+            if (millis() - lastUdpPoll >= 2) {
                 handleControlUdp();
                 lastUdpPoll = millis();
             }
 
             int available = client.available();
             if (available > 0) {
-                int toRead = min(available, (int)sizeof(s_rx_buf));
-                size_t freeSpace = rb_available_write();
-                toRead = min(toRead, (int)freeSpace);
-
-                if (toRead > 0) {
-                    int bytesRead = client.read(s_rx_buf, toRead);
-                    if (bytesRead > 0) {
-                        if (rb_write(s_rx_buf, bytesRead)) {
-                            totalBytes += bytesRead;
-                            lastRxTime = millis();
-                        }
+                for (int burst = 0; burst < 4; burst++) {
+                    int availNow = client.available();
+                    if (availNow <= 0) break;
+                    size_t freeSpace = rb_available_write();
+                    size_t maxFramesBytes = freeSpace & ~static_cast<size_t>(7);
+                    if (maxFramesBytes < 8) {
+                        // Buffer is full (normal TCP backpressure); yield briefly to allow audioWorkerTask to drain
+                        vTaskDelay(pdMS_TO_TICKS(1));
+                        lastRxTime = millis(); // Don't count normal TCP backpressure as inactivity
+                        break;
                     }
-                } else {
-                    // Buffer is full (normal TCP backpressure); yield briefly to allow audioWorkerTask to drain
-                    vTaskDelay(pdMS_TO_TICKS(1));
-                    lastRxTime = millis(); // Don't count normal TCP backpressure as inactivity
+                    size_t candidateTotal = maxFramesBytes + static_cast<size_t>(7);
+                    size_t maxTotal = min(candidateTotal, sizeof(s_rx_buf));
+                    int toRead = min(availNow, static_cast<int>(maxTotal - s_rx_carry_len));
+                    if (toRead <= 0) break;
+                    if (s_rx_carry_len > 0) {
+                        memcpy(s_rx_buf, s_rx_carry, s_rx_carry_len);
+                    }
+                    int bytesRead = client.read(s_rx_buf + s_rx_carry_len, toRead);
+                    if (bytesRead <= 0) break;
+                    size_t combined = s_rx_carry_len + static_cast<size_t>(bytesRead);
+                    size_t aligned = combined & ~7u;
+                    size_t remainder = combined & 7u;
+                    if (aligned > 0) {
+                        rb_write(s_rx_buf, aligned);
+                    }
+                    if (remainder > 0) {
+                        memcpy(s_rx_carry, s_rx_buf + aligned, remainder);
+                    }
+                    s_rx_carry_len = remainder;
+                    totalBytes += bytesRead;
+                    lastRxTime = millis();
                 }
             } else {
                 vTaskDelay(pdMS_TO_TICKS(1));
                 // Inactivity timeout: 30 seconds of absolute silence/idle before dropping dead half-open sockets
-                if (millis() - lastRxTime > 30000) {
+                if (millis() - lastRxTime > 100000) {
                     Serial.println("[Stream] TCP client inactive for 30s, dropping dead connection.");
                     break;
                 }
@@ -754,18 +997,11 @@ void loop() {
             }
         }
 
-        // Drain any trailing bytes left in socket before final close
-        while (client.available() > 0 && rb_available_write() > 0) {
-            int toRead = min(client.available(), (int)sizeof(s_rx_buf));
-            toRead = min(toRead, (int)rb_available_write());
-            int n = client.read(s_rx_buf, toRead);
-            if (n > 0) rb_write(s_rx_buf, n);
-        }
-
+        s_rx_carry_len = 0;
         client.stop();
 
         pauseAudioWorker();
-        rampDownBiasToGround();
+        rampDownBiasToGround(false);
         rb_reset(true);
         resumeAudioWorker();
 

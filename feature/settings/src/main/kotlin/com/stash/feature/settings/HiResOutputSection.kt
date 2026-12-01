@@ -504,11 +504,15 @@ fun Esp32SettingsCard(
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "32-bit linear PCM over Wi-Fi socket (:8888)",
+                        text = "32-bit PCM · Wi-Fi (:8888)",
                         style = MaterialTheme.typography.bodySmall,
                         color = extendedColors.textTertiary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
                     )
                 }
 
@@ -614,7 +618,7 @@ fun Esp32SettingsCard(
                         title = "Built-in DAC",
                         tag = "INTERNAL 8-BIT",
                         spec = "4x TPDF Dither",
-                        pinout = "GPIO 25/26 (Pop-Free 1.65V)",
+                        pinout = "GPIO 25/26 · 1.65V",
                         selected = isInternal,
                         loading = isSwitchingMode && !isInternal,
                         modifier = Modifier.weight(1f),
@@ -734,81 +738,113 @@ fun Esp32SettingsCard(
                     }
                 }
 
-                // Action Buttons Row (Cards button recipe: 8dp radius)
-                Row(
+                // Action Buttons: Primary Connect on top, Ping & Auto-Discover below (no cramped text wrap)
+                Column(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
-                    OutlinedButton(
-                        onClick = {
-                            val target = ipInput.trim().ifEmpty { Esp32SocketStreamer.espHost }
-                            Esp32SocketStreamer.espHost = target
-                            isPinging = true
-                            actionFeedback = "Pinging $target:8889..."
-                            Esp32SocketStreamer.pingOrQueryStatus(target) { ok, res ->
-                                isPinging = false
-                                actionFeedback = if (ok) {
-                                    "✓ Pong in ${res.latencyMs}ms · RSSI: ${res.rssiDbm ?: -50}dBm"
-                                } else {
-                                    "❌ No response from $target:8889"
-                                }
-                            }
-                        },
-                        enabled = !isPinging,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        if (isPinging) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                        } else {
-                            Text("Test Ping", fontSize = 12.sp)
-                        }
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            isDiscovering = true
-                            actionFeedback = "Scanning network subnet..."
-                            Esp32SocketStreamer.discoverAndConnect(
-                                onDiscovered = { foundIp ->
-                                    isDiscovering = false
-                                    ipInput = foundIp
-                                    actionFeedback = "✓ Discovered ESP32 at $foundIp"
-                                },
-                                onFailed = {
-                                    isDiscovering = false
-                                    actionFeedback = "❌ Discovery timed out"
-                                },
-                            )
-                        },
-                        enabled = !isDiscovering,
-                        shape = RoundedCornerShape(8.dp),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        if (isDiscovering) {
-                            CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
-                        } else {
-                            Text("Discover", fontSize = 12.sp)
-                        }
-                    }
-
                     Button(
                         onClick = {
                             val cleanIp = ipInput.trim().ifEmpty { "192.168.43.1" }
                             Esp32SocketStreamer.espHost = cleanIp
-                            Esp32SocketStreamer.close()
-                            Esp32SocketStreamer.connect(cleanIp)
-                            viewModel.setMode(HiResOutputMode.ESP32_WIFI_DIRECT)
-                            actionFeedback = "Connecting to $cleanIp:8888..."
+                            if (espStatus.isConnected) {
+                                Esp32SocketStreamer.close()
+                                actionFeedback = "Disconnected from ESP32"
+                            } else {
+                                Esp32SocketStreamer.close()
+                                Esp32SocketStreamer.connect(cleanIp)
+                                viewModel.setMode(HiResOutputMode.ESP32_WIFI_DIRECT)
+                                actionFeedback = "Connecting to $cleanIp:8888..."
+                            }
                         },
                         shape = RoundedCornerShape(8.dp),
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,
                         ),
-                        modifier = Modifier.weight(1.3f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp),
                     ) {
-                        Text("Connect", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text(
+                            text = if (espStatus.isConnected) "Disconnect ESP32" else "Connect to ESP32",
+                            style = MaterialTheme.typography.labelLarge,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            softWrap = false,
+                        )
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                val target = ipInput.trim().ifEmpty { Esp32SocketStreamer.espHost }
+                                Esp32SocketStreamer.espHost = target
+                                isPinging = true
+                                actionFeedback = "Pinging $target:8889..."
+                                Esp32SocketStreamer.pingOrQueryStatus(target) { ok, res ->
+                                    isPinging = false
+                                    actionFeedback = if (ok) {
+                                        "✓ Pong in ${res.latencyMs}ms · RSSI: ${res.rssiDbm ?: -50}dBm"
+                                    } else {
+                                        "❌ No response from $target:8889"
+                                    }
+                                }
+                            },
+                            enabled = !isPinging,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp),
+                        ) {
+                            if (isPinging) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            } else {
+                                Text(
+                                    text = "Test Ping",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
+
+                        OutlinedButton(
+                            onClick = {
+                                isDiscovering = true
+                                actionFeedback = "Scanning network subnet..."
+                                Esp32SocketStreamer.discoverAndConnect(
+                                    onDiscovered = { foundIp ->
+                                        isDiscovering = false
+                                        ipInput = foundIp
+                                        actionFeedback = "✓ Discovered ESP32 at $foundIp"
+                                    },
+                                    onFailed = {
+                                        isDiscovering = false
+                                        actionFeedback = "❌ Discovery timed out"
+                                    },
+                                )
+                            },
+                            enabled = !isDiscovering,
+                            shape = RoundedCornerShape(8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(40.dp),
+                        ) {
+                            if (isDiscovering) {
+                                CircularProgressIndicator(modifier = Modifier.size(14.dp), strokeWidth = 2.dp)
+                            } else {
+                                Text(
+                                    text = "Auto-Discover",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    maxLines = 1,
+                                    softWrap = false,
+                                )
+                            }
+                        }
                     }
                 }
             }
@@ -984,36 +1020,39 @@ private fun Esp32DacModeTile(
 }
 
 /**
- * Redesigned ESP32 Connect / Manage Dialog wrapping [Esp32SettingsCard]
- * with Cards dialog styling (`rounded-3xl` / 20dp).
+ * Full-width ModalBottomSheet for ESP32 Connect / Manage — replaces the cramped
+ * AlertDialog so buttons, DAC tiles, and IP input have full breathing room.
  */
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun Esp32ConnectDialog(
     espStatus: Esp32SocketStreamer.Esp32Status,
     onConnectAndStream: ((String) -> Unit)? = null,
     onDismiss: () -> Unit,
 ) {
-    AlertDialog(
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
         onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(20.dp),
+        sheetState = sheetState,
+        shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
         containerColor = MaterialTheme.colorScheme.surface,
-        title = null,
-        text = {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-            ) {
-                Esp32SettingsCard()
-            }
-        },
-        confirmButton = {
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            Esp32SettingsCard()
             TextButton(
                 onClick = onDismiss,
                 shape = RoundedCornerShape(8.dp),
+                modifier = Modifier.align(Alignment.End),
             ) {
                 Text("Done")
             }
-        },
-    )
+        }
+    }
 }

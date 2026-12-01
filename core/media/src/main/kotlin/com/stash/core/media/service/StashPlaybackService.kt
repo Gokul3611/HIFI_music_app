@@ -707,11 +707,10 @@ class StashPlaybackService : MediaLibraryService() {
             androidx.media3.session.R.string.default_notification_channel_name,
         ) {
             override fun getNotificationContentTitle(metadata: MediaMetadata): CharSequence? {
-                val title = metadata.title?.takeIf { it.isNotBlank() }
-                    ?: metadata.displayTitle?.takeIf { it.isNotBlank() }
-                    ?: mediaSession?.player?.currentMediaItem?.mediaMetadata?.title?.takeIf { it.isNotBlank() }
-                    ?: mediaSession?.player?.currentMediaItem?.mediaMetadata?.displayTitle?.takeIf { it.isNotBlank() }
-                return title ?: super.getNotificationContentTitle(metadata)
+                val safe = resolveSafeMediaMetadata(metadata, mediaSession?.player?.currentMediaItem)
+                return cleanMediaText(safe.title)
+                    ?: cleanMediaText(safe.displayTitle)
+                    ?: super.getNotificationContentTitle(safe)
             }
 
             override fun getNotificationContentText(metadata: MediaMetadata): CharSequence? {
@@ -861,7 +860,7 @@ class StashPlaybackService : MediaLibraryService() {
             )
         }
 
-        val sessionBuilder = MediaLibrarySession.Builder(this, player, StashSessionCallback())
+        val sessionBuilder = MediaLibrarySession.Builder(this, SessionMetadataPlayer(player), StashSessionCallback())
             // #387: hand the platform session a throwaway copy of each artwork
             // bitmap so an Android-15 AOSP ROM recycling media3's shared cached
             // instance can't crash setMetadata. Wraps the default
@@ -1049,15 +1048,13 @@ class StashPlaybackService : MediaLibraryService() {
     private fun ensurePublicNotification(n: android.app.Notification, session: MediaSession) {
         n.visibility = android.app.Notification.VISIBILITY_PUBLIC
         val currentItem = session.player.currentMediaItem
-        val title = currentItem?.mediaMetadata?.title?.takeIf { it.isNotBlank() }
-            ?: currentItem?.mediaMetadata?.displayTitle?.takeIf { it.isNotBlank() }
-            ?: session.player.mediaMetadata.title?.takeIf { it.isNotBlank() }
-            ?: session.player.mediaMetadata.displayTitle?.takeIf { it.isNotBlank() }
-            ?: n.extras?.getCharSequence(android.app.Notification.EXTRA_TITLE)?.takeIf { it.isNotBlank() }
+        val safeMeta = resolveSafeMediaMetadata(session.player.mediaMetadata, currentItem)
+        val title = cleanMediaText(safeMeta.title)
+            ?: cleanMediaText(safeMeta.displayTitle)
+            ?: cleanMediaText(n.extras?.getCharSequence(android.app.Notification.EXTRA_TITLE))
 
-        val artist = currentItem?.mediaMetadata?.artist?.takeIf { it.isNotBlank() }
-            ?: session.player.mediaMetadata.artist?.takeIf { it.isNotBlank() }
-            ?: n.extras?.getCharSequence(android.app.Notification.EXTRA_TEXT)?.takeIf { it.isNotBlank() }
+        val artist = cleanMediaText(safeMeta.artist)
+            ?: cleanMediaText(n.extras?.getCharSequence(android.app.Notification.EXTRA_TEXT))
 
         if (!title.isNullOrBlank()) {
             n.extras?.putCharSequence(android.app.Notification.EXTRA_TITLE, title)
@@ -1195,7 +1192,7 @@ class StashPlaybackService : MediaLibraryService() {
         master.addListener(browserQueueListener)
         refreshBrowserPhoneOnly()
         wrapper.addListener(castListener)
-        mediaSession?.player = wrapper
+        mediaSession?.player = SessionMetadataPlayer(wrapper)
         widgetFeed?.follow(wrapper)
         val idle = isPlayerIdle(wrapper.playWhenReady, wrapper.playbackState)
         castIdleSinceMs = if (idle) android.os.SystemClock.elapsedRealtime() else null
@@ -1275,7 +1272,7 @@ class StashPlaybackService : MediaLibraryService() {
         val master = crossfadeEngine?.masterPlayer
         master?.removeListener(browserQueueListener)
         if (master != null) {
-            mediaSession?.player = master
+            mediaSession?.player = SessionMetadataPlayer(master)
             widgetFeed?.follow(master)
             if (handoff.mediaItemIndex in 0 until master.mediaItemCount) {
                 master.seekTo(handoff.mediaItemIndex, handoff.positionMs)
@@ -1809,7 +1806,7 @@ class StashPlaybackService : MediaLibraryService() {
      */
     @OptIn(UnstableApi::class)
     private fun onCrossfadeSwap(newMaster: ExoPlayer) {
-        mediaSession?.player = newMaster
+        mediaSession?.player = SessionMetadataPlayer(newMaster)
         widgetFeed?.follow(newMaster)
         listenedPlayer?.removeListener(playerListener)
         newMaster.addListener(playerListener)
@@ -2429,7 +2426,7 @@ class StashPlaybackService : MediaLibraryService() {
                     }
                 }.also { m.addListener(it) }
             }
-            mediaSession?.player = wrapper
+            mediaSession?.player = SessionMetadataPlayer(wrapper)
             widgetFeed?.follow(wrapper)
             // Keep the notification (and so the foreground service) even while the one song is idle or failed.
             setShowNotificationForIdlePlayer(androidx.media3.session.MediaSessionService.SHOW_NOTIFICATION_FOR_IDLE_PLAYER_ALWAYS)
@@ -2448,7 +2445,7 @@ class StashPlaybackService : MediaLibraryService() {
             m.playWhenReady = false // the restored queue must come back paused, never auto-playing
             m.stop()
             m.clearMediaItems() // PlayerRepositoryImpl puts the user's own queue back on sessionEnds
-            mediaSession?.player = m
+            mediaSession?.player = SessionMetadataPlayer(m)
             widgetFeed?.follow(m)
             setCrossfadeSuspended(false)
             hiResOutputController.setBitPerfectHeld(false)

@@ -249,6 +249,9 @@ class StashAudioOutput(
     override fun pause() {
         playing = false
         inner.setVolume(0f)
+        if (controller.mode == com.stash.core.data.prefs.HiResOutputMode.ESP32_WIFI_DIRECT) {
+            Esp32SocketStreamer.clearPendingAudio()
+        }
         super.pause()
     }
 

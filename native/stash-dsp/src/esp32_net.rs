@@ -12,7 +12,7 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use crate::esp32;
+use crate::esp32::{self, Esp32DspState};
 use crate::pcm::SampleFormat;
 
 const QUEUE_CAPACITY: usize = 64;
@@ -41,6 +41,7 @@ pub struct Esp32StreamerEngine {
     host: Mutex<String>,
     port: Mutex<u16>,
     sender_thread: Mutex<Option<JoinHandle<()>>>,
+    dsp_state: Mutex<Esp32DspState>,
 }
 
 impl Default for Esp32StreamerEngine {
@@ -71,6 +72,7 @@ impl Esp32StreamerEngine {
             host: Mutex::new(String::from("192.168.4.1")),
             port: Mutex::new(8888),
             sender_thread: Mutex::new(None),
+            dsp_state: Mutex::new(Esp32DspState::default()),
         }
     }
 
@@ -144,6 +146,10 @@ impl Esp32StreamerEngine {
             q.closed = false;
             cvar.notify_all();
         }
+        {
+            let mut dsp = self.dsp_state.lock().unwrap_or_else(|e| e.into_inner());
+            dsp.reset();
+        }
         self.connected.store(true, Ordering::Release);
 
         let queue_arc = Arc::clone(&self.queue);
@@ -201,6 +207,10 @@ impl Esp32StreamerEngine {
     pub fn clear_pending(&self) {
         self.flush_epoch.fetch_add(1, Ordering::AcqRel);
         self.flush_pending.store(true, Ordering::Release);
+        {
+            let mut dsp = self.dsp_state.lock().unwrap_or_else(|e| e.into_inner());
+            dsp.reset();
+        }
         let (lock, cvar) = &*self.queue;
         let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
         while let Some(pkt) = q.pending.pop_front() {
@@ -256,14 +266,19 @@ impl Esp32StreamerEngine {
             b
         };
 
-        let (written, new_gain) = esp32::pack_int32_le(
-            src,
-            format,
-            &mut buf[..byte_count],
-            target_gain,
-            smoothed_gain,
-            unity_gain,
-        );
+        let (written, new_gain) = {
+            let mut dsp = self.dsp_state.lock().unwrap_or_else(|e| e.into_inner());
+            esp32::pack_int32_le_with_state(
+                src,
+                format,
+                sample_rate_hz,
+                &mut buf[..byte_count],
+                target_gain,
+                smoothed_gain,
+                unity_gain,
+                &mut dsp,
+            )
+        };
         if written == 0 {
             let mut q = lock.lock().unwrap_or_else(|e| e.into_inner());
             if q.pool.len() < QUEUE_CAPACITY {

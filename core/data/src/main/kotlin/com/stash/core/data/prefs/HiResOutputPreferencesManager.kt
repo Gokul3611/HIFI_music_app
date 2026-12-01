@@ -12,6 +12,8 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 
@@ -21,22 +23,42 @@ private val Context.hiResOutputDataStore: DataStore<Preferences> by preferencesD
     corruptionHandler = ReplaceFileCorruptionHandler { emptyPreferences() },
 )
 
-/** Persists [HiResOutputMode] via DataStore; an unknown stored value reads as STANDARD. */
+/**
+ * Persists USB/standard [HiResOutputMode] via DataStore.
+ *
+ * [HiResOutputMode.ESP32_WIFI_DIRECT] is intentionally **session-only**: it is
+ * never persisted across app restarts, and any previously stored `ESP32_WIFI_DIRECT`
+ * value is coerced back to [HiResOutputMode.STANDARD] on cold launch.
+ */
 @Singleton
 class HiResOutputPreferencesManager @Inject constructor(
     @ApplicationContext private val context: Context,
 ) : HiResOutputPreference {
     private val modeKey = stringPreferencesKey("mode")
+    private val sessionEsp32Active = MutableStateFlow(false)
 
-    override val mode: Flow<HiResOutputMode> = context.hiResOutputDataStore.data
+    private val persistedMode: Flow<HiResOutputMode> = context.hiResOutputDataStore.data
         .map { prefs ->
-            prefs[modeKey]
-                ?.let { stored -> HiResOutputMode.entries.firstOrNull { it.name == stored } }
+            val stored = prefs[modeKey]
+                ?.let { raw -> HiResOutputMode.entries.firstOrNull { it.name == raw } }
                 ?: HiResOutputMode.STANDARD
+            if (stored == HiResOutputMode.ESP32_WIFI_DIRECT) {
+                HiResOutputMode.STANDARD
+            } else {
+                stored
+            }
         }
-        .distinctUntilChanged()
+
+    override val mode: Flow<HiResOutputMode> = combine(persistedMode, sessionEsp32Active) { base, esp32 ->
+        if (esp32) HiResOutputMode.ESP32_WIFI_DIRECT else base
+    }.distinctUntilChanged()
 
     override suspend fun setMode(mode: HiResOutputMode) {
-        context.hiResOutputDataStore.edit { prefs -> prefs[modeKey] = mode.name }
+        if (mode == HiResOutputMode.ESP32_WIFI_DIRECT) {
+            sessionEsp32Active.value = true
+        } else {
+            sessionEsp32Active.value = false
+            context.hiResOutputDataStore.edit { prefs -> prefs[modeKey] = mode.name }
+        }
     }
 }

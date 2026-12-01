@@ -291,6 +291,7 @@ fun NowPlayingScreen(
     var showSignalPath by remember { mutableStateOf(false) }
     val signalPathViewModel: com.stash.feature.nowplaying.ui.SignalPathViewModel = hiltViewModel()
     val signalVerdict by signalPathViewModel.verdict.collectAsStateWithLifecycle()
+    val espStatus by com.stash.core.media.output.Esp32SocketStreamer.status.collectAsStateWithLifecycle()
     var showCustomTimerDialog by remember { mutableStateOf(false) }
     val sleepTimerState by viewModel.sleepTimerState.collectAsStateWithLifecycle()
     val sleepTimerSheetState = rememberModalBottomSheetState()
@@ -1399,6 +1400,24 @@ fun NowPlayingScreen(
                                     Spacer(modifier = Modifier.height(spacing.infoToProgress.dp))
 
                                     foot(footShared)
+
+                                    androidx.compose.animation.AnimatedVisibility(
+                                        visible = espStatus.isConnected,
+                                        enter = fadeIn(),
+                                        exit = fadeOut(),
+                                    ) {
+                                        WithAlbumChrome { volChrome ->
+                                            Column {
+                                                Spacer(modifier = Modifier.height(12.dp))
+                                                com.stash.feature.nowplaying.ui.Esp32VolumeBar(
+                                                    volume = espStatus.volume,
+                                                    ink = npInk(),
+                                                    accent = volChrome.accent,
+                                                    onVolumeChange = com.stash.core.media.output.Esp32SocketStreamer::setVolume,
+                                                )
+                                            }
+                                        }
+                                    }
 
                                     // "Up next · Title — Artist": a tap opens the queue, or the session
                                     // in a room (whose Up next is the room's). Art view only: lyrics

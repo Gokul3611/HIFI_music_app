@@ -614,24 +614,28 @@ object Esp32SocketStreamer {
                     ensureBuffer(bc)
                     view.get(outBytes, 0, bc)
                     if (!unityGain) {
-                        val sampleCount = bc / 4
-                        val step = 1f / sampleCount.coerceAtLeast(1)
+                        val alpha = 1.0 - kotlin.math.exp(-1.0 / (sampleRateHz.coerceAtLeast(8000) * 0.010))
+                        var g = smoothedGain.toDouble().coerceIn(0.0, 1.0)
+                        val target = targetGain.toDouble().coerceIn(0.0, 1.0)
                         var idx = 0
-                        for (i in 0 until sampleCount) {
-                            smoothedGain += (targetGain - smoothedGain) * step.coerceAtLeast(0.01f)
-                            val raw = (outBytes[idx].toInt() and 0xFF) or
-                                ((outBytes[idx + 1].toInt() and 0xFF) shl 8) or
-                                ((outBytes[idx + 2].toInt() and 0xFF) shl 16) or
-                                (outBytes[idx + 3].toInt() shl 24)
-                            val v = (raw.toDouble() * smoothedGain).toLong()
-                                .coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
-                            outBytes[idx] = (v and 0xFF).toByte()
-                            outBytes[idx + 1] = ((v ushr 8) and 0xFF).toByte()
-                            outBytes[idx + 2] = ((v ushr 16) and 0xFF).toByte()
-                            outBytes[idx + 3] = ((v ushr 24) and 0xFF).toByte()
-                            idx += 4
+                        for (f in 0 until frameCount) {
+                            g += (target - g) * alpha
+                            if (kotlin.math.abs(target - g) < 1e-6) g = target
+                            for (ch in 0..1) {
+                                val raw = (outBytes[idx].toInt() and 0xFF) or
+                                    ((outBytes[idx + 1].toInt() and 0xFF) shl 8) or
+                                    ((outBytes[idx + 2].toInt() and 0xFF) shl 16) or
+                                    (outBytes[idx + 3].toInt() shl 24)
+                                val v = kotlin.math.round(raw.toDouble() * g).toLong()
+                                    .coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
+                                outBytes[idx] = (v and 0xFF).toByte()
+                                outBytes[idx + 1] = ((v ushr 8) and 0xFF).toByte()
+                                outBytes[idx + 2] = ((v ushr 16) and 0xFF).toByte()
+                                outBytes[idx + 3] = ((v ushr 24) and 0xFF).toByte()
+                                idx += 4
+                            }
                         }
-                        smoothedGain = targetGain
+                        smoothedGain = g.toFloat()
                     }
                     bc
                 }
@@ -642,17 +646,44 @@ object Esp32SocketStreamer {
                     if (bc == 0) return
                     ensureBuffer(bc)
                     val floats = view.asFloatBuffer()
-                    var outIdx = 0
+                    val maxGain = if (unityGain) 1.0 else kotlin.math.max(smoothedGain.toDouble().coerceIn(0.0, 1.0), targetGain.toDouble().coerceIn(0.0, 1.0))
+                    var needsKnee = false
                     for (i in 0 until sampleCount) {
-                        if (!unityGain) smoothedGain += (targetGain - smoothedGain) * 0.01f
-                        val s = (floats.get(i) * (if (unityGain) 1f else smoothedGain)).coerceIn(-1.0f, 1.0f)
-                        val v = (s * 2147483647.0).toInt()
-                        outBytes[outIdx++] = (v and 0xFF).toByte()
-                        outBytes[outIdx++] = ((v ushr 8) and 0xFF).toByte()
-                        outBytes[outIdx++] = ((v ushr 16) and 0xFF).toByte()
-                        outBytes[outIdx++] = ((v ushr 24) and 0xFF).toByte()
+                        val raw = floats.get(i).let { if (it.isFinite()) it.toDouble() else 0.0 }
+                        if (kotlin.math.abs(raw * maxGain) > 1.0) {
+                            needsKnee = true
+                            break
+                        }
                     }
-                    if (!unityGain) smoothedGain = targetGain
+                    val alpha = 1.0 - kotlin.math.exp(-1.0 / (sampleRateHz.coerceAtLeast(8000) * 0.010))
+                    var g = smoothedGain.toDouble().coerceIn(0.0, 1.0)
+                    val target = targetGain.toDouble().coerceIn(0.0, 1.0)
+                    var outIdx = 0
+                    for (f in 0 until frameCount) {
+                        val gain = if (unityGain) 1.0 else {
+                            g += (target - g) * alpha
+                            if (kotlin.math.abs(target - g) < 1e-6) g = target
+                            g
+                        }
+                        for (ch in 0..1) {
+                            val raw = floats.get(f * 2 + ch).let { if (it.isFinite()) it.toDouble() else 0.0 }
+                            var x = raw * gain
+                            if (needsKnee) {
+                                val ax = kotlin.math.abs(x)
+                                if (ax > 0.96) {
+                                    val over = ax - 0.96
+                                    x = kotlin.math.sign(x) * (0.96 + 0.04 * (over / (0.04 + over)))
+                                }
+                            }
+                            val v = kotlin.math.round(x * 2147483648.0).toLong()
+                                .coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
+                            outBytes[outIdx++] = (v and 0xFF).toByte()
+                            outBytes[outIdx++] = ((v ushr 8) and 0xFF).toByte()
+                            outBytes[outIdx++] = ((v ushr 16) and 0xFF).toByte()
+                            outBytes[outIdx++] = ((v ushr 24) and 0xFF).toByte()
+                        }
+                    }
+                    if (!unityGain) smoothedGain = g.toFloat()
                     bc
                 }
                 SampleFormat.INT24 -> {
@@ -662,28 +693,36 @@ object Esp32SocketStreamer {
                     if (bc == 0) return
                     ensureBuffer(bc)
                     var pos = view.position()
+                    val alpha = 1.0 - kotlin.math.exp(-1.0 / (sampleRateHz.coerceAtLeast(8000) * 0.010))
+                    var g = smoothedGain.toDouble().coerceIn(0.0, 1.0)
+                    val target = targetGain.toDouble().coerceIn(0.0, 1.0)
                     var outIdx = 0
-                    for (i in 0 until sampleCount) {
-                        if (unityGain) {
-                            outBytes[outIdx++] = 0.toByte() // Pad LSB with 0x00 for 32-bit slot
-                            outBytes[outIdx++] = view.get(pos)
-                            outBytes[outIdx++] = view.get(pos + 1)
-                            outBytes[outIdx++] = view.get(pos + 2)
-                        } else {
-                            smoothedGain += (targetGain - smoothedGain) * 0.01f
-                            val raw = ((view.get(pos).toInt() and 0xFF) shl 8) or
-                                ((view.get(pos + 1).toInt() and 0xFF) shl 16) or
-                                (view.get(pos + 2).toInt() shl 24)
-                            val v = (raw.toDouble() * smoothedGain).toLong()
-                                .coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
-                            outBytes[outIdx++] = (v and 0xFF).toByte()
-                            outBytes[outIdx++] = ((v ushr 8) and 0xFF).toByte()
-                            outBytes[outIdx++] = ((v ushr 16) and 0xFF).toByte()
-                            outBytes[outIdx++] = ((v ushr 24) and 0xFF).toByte()
+                    for (f in 0 until frameCount) {
+                        if (!unityGain) {
+                            g += (target - g) * alpha
+                            if (kotlin.math.abs(target - g) < 1e-6) g = target
                         }
-                        pos += 3
+                        for (ch in 0..1) {
+                            if (unityGain) {
+                                outBytes[outIdx++] = 0.toByte()
+                                outBytes[outIdx++] = view.get(pos)
+                                outBytes[outIdx++] = view.get(pos + 1)
+                                outBytes[outIdx++] = view.get(pos + 2)
+                            } else {
+                                val raw = ((view.get(pos).toInt() and 0xFF) shl 8) or
+                                    ((view.get(pos + 1).toInt() and 0xFF) shl 16) or
+                                    (view.get(pos + 2).toInt() shl 24)
+                                val v = kotlin.math.round(raw.toDouble() * g).toLong()
+                                    .coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
+                                outBytes[outIdx++] = (v and 0xFF).toByte()
+                                outBytes[outIdx++] = ((v ushr 8) and 0xFF).toByte()
+                                outBytes[outIdx++] = ((v ushr 16) and 0xFF).toByte()
+                                outBytes[outIdx++] = ((v ushr 24) and 0xFF).toByte()
+                            }
+                            pos += 3
+                        }
                     }
-                    if (!unityGain) smoothedGain = targetGain
+                    if (!unityGain) smoothedGain = g.toFloat()
                     bc
                 }
                 SampleFormat.INT16 -> {
@@ -693,22 +732,30 @@ object Esp32SocketStreamer {
                     if (bc == 0) return
                     ensureBuffer(bc)
                     val shorts = view.asShortBuffer()
+                    val alpha = 1.0 - kotlin.math.exp(-1.0 / (sampleRateHz.coerceAtLeast(8000) * 0.010))
+                    var g = smoothedGain.toDouble().coerceIn(0.0, 1.0)
+                    val target = targetGain.toDouble().coerceIn(0.0, 1.0)
                     var outIdx = 0
-                    for (i in 0 until sampleCount) {
-                        val raw = shorts.get(i).toInt() shl 16
-                        val v = if (unityGain) {
-                            raw
-                        } else {
-                            smoothedGain += (targetGain - smoothedGain) * 0.01f
-                            (raw.toDouble() * smoothedGain).toLong()
-                                .coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
+                    for (f in 0 until frameCount) {
+                        if (!unityGain) {
+                            g += (target - g) * alpha
+                            if (kotlin.math.abs(target - g) < 1e-6) g = target
                         }
-                        outBytes[outIdx++] = ((v and 0xFF)).toByte()
-                        outBytes[outIdx++] = ((v ushr 8) and 0xFF).toByte()
-                        outBytes[outIdx++] = ((v ushr 16) and 0xFF).toByte()
-                        outBytes[outIdx++] = ((v ushr 24) and 0xFF).toByte()
+                        for (ch in 0..1) {
+                            val raw = shorts.get(f * 2 + ch).toInt() shl 16
+                            val v = if (unityGain) {
+                                raw
+                            } else {
+                                kotlin.math.round(raw.toDouble() * g).toLong()
+                                    .coerceIn(Int.MIN_VALUE.toLong(), Int.MAX_VALUE.toLong()).toInt()
+                            }
+                            outBytes[outIdx++] = (v and 0xFF).toByte()
+                            outBytes[outIdx++] = ((v ushr 8) and 0xFF).toByte()
+                            outBytes[outIdx++] = ((v ushr 16) and 0xFF).toByte()
+                            outBytes[outIdx++] = ((v ushr 24) and 0xFF).toByte()
+                        }
                     }
-                    if (!unityGain) smoothedGain = targetGain
+                    if (!unityGain) smoothedGain = g.toFloat()
                     bc
                 }
             }

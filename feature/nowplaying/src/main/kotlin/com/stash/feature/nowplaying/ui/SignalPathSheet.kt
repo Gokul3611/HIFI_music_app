@@ -119,6 +119,7 @@ fun SignalPathSheet(
     viewModel: SignalPathViewModel = hiltViewModel(),
 ) {
     val verdict by viewModel.verdict.collectAsStateWithLifecycle()
+    val espStatus by com.stash.core.media.output.Esp32SocketStreamer.status.collectAsStateWithLifecycle()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -189,6 +190,15 @@ fun SignalPathSheet(
                         )
                     }
                 }
+            }
+            if (espStatus.isConnected) {
+                Spacer(modifier = Modifier.height(16.dp))
+                Esp32VolumeBar(
+                    volume = espStatus.volume,
+                    ink = MaterialTheme.colorScheme.onSurface,
+                    accent = MaterialTheme.colorScheme.primary,
+                    onVolumeChange = com.stash.core.media.output.Esp32SocketStreamer::setVolume,
+                )
             }
             if (onOpenSettings != null && v.quality == SignalQuality.RESAMPLED) {
                 Spacer(modifier = Modifier.height(8.dp))
