@@ -152,25 +152,23 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: github.ref == 'refs/heads/master'
         with:
-          tag_name: v0.9.140
-          name: "Music Hi-Fi v0.9.140"
+          tag_name: v0.9.141
+          name: "Music Hi-Fi v0.9.141"
           body: |
             <!-- stash-app
             Official update from Gokul (Developer). Safe to install!
-            - AI Smart Shuffle & Vibe Continuity | New AI Shuffle button beside classic Shuffle with strict genre/mood clustering and O(N) non-blocking engine.
-            - ESP32 Hi-Fi Audio Isolation & Firmware | Isolated PCM stream from system notifications, pop-free 1.65V bias ramp, 160MHz cooling optimization, and instant UDP FLUSH on seek.
-            - Glance Widget Redesign | Responsive Jetpack Glance layout with low-memory RGB_565 squircle art and crash-proof zero-bitmap fallback.
-            - Dual ARM ABI Support | Full 64-bit arm64-v8a and 32-bit armeabi-v7a support under 80 MB (~70.5 MB).
+            - Smart Autoplay & Radio Upgrade | YouTube Music RDAMVM Up Next + Related Songs primary radio with Last.fm blending, regional script guardrails, variant deduplication, and multi-signal offline fallback (playlist co-membership, session co-play, tags, genres, skip penalties).
+            - Rust DSP Core & ESP32 Audio | Zero-alloc Rust audio DSP & PCM engine, pop-free 1.65V bias ramp, skip/flush chirp suppression, isolated ESP32 volume bar, and dual ARM ABI support.
+            - Cards Design System & Library Cleanup | Refreshed Cards UI across all feature modules and restored clean single Shuffle in Library.
             -->
-            ### 🎵 Music Hi-Fi v0.9.140 - Official Release
+            ### 🎵 Music Hi-Fi v0.9.141 - Official Release
 
-            > **📢 Notice from Gokul:** This major release introduces **AI Smart Shuffle with Vibe Continuity**, a **redesigned crash-proof home widget**, **isolated ESP32 Wi-Fi DAC streaming with pop-free firmware**, and **full 32-bit/64-bit ARM support**!
+            > **📢 Notice from Gokul:** This release brings a **YouTube Music & Spotify-grade Autoplay engine**, **Rust DSP Core**, **ESP32 audio upgrades**, and the **Cards design system**!
 
             #### 🌟 Highlights & What's New:
-            - **✨ AI Smart Shuffle & Vibe Continuity**: Dedicated AI Shuffle button beside classic Shuffle across Library, Liked Songs, and Device tabs. Clusters tracks by musical mood so romantic/acoustic sessions never jump abruptly to rock or metal.
-            - **📡 ESP32 Firmware & Audio Isolation**: Phone notifications, alarms, and videos no longer interrupt ESP32 wireless playback. Includes pop-free 0V→1.65V bias ramping, 160MHz thermal optimization, hardware-synced perceptual volume, and instant UDP `FLUSH` on seek.
-            - **📱 Jetpack Glance Widget Redesign**: Canonical responsive widget layout with 160px `RGB_565` squircle art and zero-bitmap error fallback.
-            - **📦 Dual ARM ABI Support**: Ships both `arm64-v8a` and `armeabi-v7a` (~70.5 MB) for compatibility across all Android devices.
+            - **📻 Upgraded Autoplay & Radio**: Online autoplay now uses YouTube Music's native `RDAMVM` Up Next radio and related tracks blended with Last.fm, with regional script guardrails (so Tamil stays Tamil and rock stays rock), variant deduplication, and artist cooldowns. Offline fallback uses playlist co-membership, session co-play, tags, genres, and skip-rate penalties.
+            - **🦀 Rust DSP Core & ESP32 Audio**: Native `stash-dsp` PCM/DSP engine, skip/flush chirp suppression, isolated ESP32 volume bar, and lockscreen MediaSession metadata fixes.
+            - **🎨 Cards Design System**: Consistent Cards styling across feature modules and clean single Shuffle in Library.
             - **🔄 Seamless In-App Updates**: Built with package identity `com.stash.app.debug` to update smoothly over your existing install without losing any library data.
 
             #### 📦 Download:
