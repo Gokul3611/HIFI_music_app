@@ -90,3 +90,12 @@ data class PagedAlbums(
     val partial: Boolean = false,
     val partialReason: String? = null,
 )
+
+/**
+ * One page of YouTube Music's "Up Next" radio queue (`next` with `RDAMVM<videoId>`
+ * or a radio continuation token).
+ */
+data class UpNextRadioPage(
+    val tracks: List<TrackSummary>,
+    val continuation: String? = null,
+)

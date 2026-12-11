@@ -182,6 +182,36 @@ class RadioStationGenerator @Inject constructor(
      *  artist radio filled it at start. Sets [exhausted] only when no neighbors
      *  remain to try. */
     private suspend fun widen(session: RadioSession) {
+        if (!session.ytContinuation.isNullOrBlank() && !session.ytSeedVideoId.isNullOrBlank()) {
+            val page = runCatching {
+                yt.getUpNextRadio(
+                    videoId = session.ytSeedVideoId!!,
+                    continuation = session.ytContinuation,
+                )
+            }.getOrNull()
+            session.ytContinuation = page?.continuation
+            val seedTitle = (session.seed as? RadioSeed.Song)?.title
+            val seedModifiers = seedTitle?.let(::variantModifiers).orEmpty()
+            val seenKeys = HashSet<String>()
+            val freshYt = page?.tracks.orEmpty()
+                .filter { track ->
+                    val mods = variantModifiers(track.title)
+                    val disallowed = mods - seedModifiers
+                    if (disallowed.any { it in ALWAYS_UNWANTED_MODIFIERS }) return@filter false
+                    val base = normalizeBaseTitle(track.title)
+                    if (seedTitle != null && base == normalizeBaseTitle(seedTitle) && disallowed.isNotEmpty()) {
+                        return@filter false
+                    }
+                    val key = "${track.artist.trim().lowercase()}|$base"
+                    seenKeys.add(key)
+                }
+                .map { RadioCandidate(it.artist, it.title, it.videoId, YT_UP_NEXT_WEIGHT, it.thumbnailUrl) }
+                .filter { it.identity() !in session.played && "vid:${it.videoId}" !in session.played }
+            if (freshYt.isNotEmpty()) {
+                session.ordered += RadioInterleaver.order(freshYt)
+                return
+            }
+        }
         if (!session.neighborsLoaded) {
             val seedArtistName = when (val s = session.seed) {
                 is RadioSeed.Artist -> s.name
@@ -252,48 +282,117 @@ class RadioStationGenerator @Inject constructor(
         videoId.takeIf(YouTubeVideoId::isValid)?.let { "https://i.ytimg.com/vi/$it/maxresdefault.jpg" }
 
     private suspend fun startSong(seed: RadioSeed.Song): Pair<RadioSession, List<Track>> {
-        val similar = lastFm.getSimilarTracks(seed.artist, seed.title, limit = NEIGHBOR_LIMIT)
-            .getOrDefault(emptyList())
-            .take(SONG_SIMILAR_POOL)
-        val seedTop = lastFm.getArtistTopTracks(seed.artist, limit = TRACKS_PER_ARTIST)
-            .getOrDefault(emptyList())
+        val seedVideoId = seed.ytVideoId
+            ?: runCatching { yt.searchCanonicalVideoId(seed.artist, seed.title) }.getOrNull()
 
-        val similarWeightSum = similar.sumOf { it.match.coerceAtLeast(0.05f).toDouble() }.toFloat()
-        val seedWeight = if (similarWeightSum <= 0f) 1f
-            else (SEED_SHARE / (1f - SEED_SHARE)) * similarWeightSum
+        val (upNextPage, relatedTracks, similar, seedTop) = coroutineScope {
+            val upNextJob = async {
+                seedVideoId?.let { runCatching { yt.getUpNextRadio(it) }.getOrNull() }
+            }
+            val relatedJob = async {
+                seedVideoId?.let { runCatching { yt.getRelatedSongs(it) }.getOrNull() }.orEmpty()
+            }
+            val similarJob = async {
+                runCatching {
+                    lastFm.getSimilarTracks(seed.artist, seed.title, limit = NEIGHBOR_LIMIT)
+                        .getOrDefault(emptyList())
+                        .take(SONG_SIMILAR_POOL)
+                }.getOrDefault(emptyList())
+            }
+            val seedTopJob = async {
+                runCatching {
+                    lastFm.getArtistTopTracks(seed.artist, limit = TRACKS_PER_ARTIST)
+                        .getOrDefault(emptyList())
+                }.getOrDefault(emptyList())
+            }
+            Quadruple(upNextJob.await(), relatedJob.await(), similarJob.await(), seedTopJob.await())
+        }
+
+        val seedBaseTitle = normalizeBaseTitle(seed.title)
+        val seedModifiers = variantModifiers(seed.title)
+
+        // Combine YT Music Up Next (RDAMVM) + Related, deduping by videoId and
+        // preserving Up Next ordering first.
+        val ytSeenIds = HashSet<String>()
+        if (seedVideoId != null) ytSeenIds += seedVideoId
+        val ytRawTracks = buildList {
+            upNextPage?.tracks.orEmpty().forEach { t ->
+                if (ytSeenIds.add(t.videoId)) add(t to YT_UP_NEXT_WEIGHT)
+            }
+            relatedTracks.forEach { t ->
+                if (ytSeenIds.add(t.videoId)) add(t to YT_RELATED_WEIGHT)
+            }
+        }
+        val strongYtPool = ytRawTracks.size >= STRONG_YT_POOL_SIZE
+
+        // Expected Unicode scripts from seed + YT Music pool for regional/language affinity.
+        val expectedScripts = buildSet {
+            addAll(detectScripts("${seed.title} ${seed.artist}"))
+            ytRawTracks.forEach { (t, _) -> addAll(detectScripts("${t.title} ${t.artist}")) }
+        }
+
+        val seenBaseKeys = HashSet<String>()
+        // Reserve the seed's own base title + artist so duplicate variants of the seed are skipped.
+        seenBaseKeys += "${seed.artist.trim().lowercase()}|$seedBaseTitle"
+
+        fun acceptCandidate(artist: String, title: String): Boolean {
+            val mods = variantModifiers(title)
+            val disallowed = mods - seedModifiers
+            if (disallowed.any { it in ALWAYS_UNWANTED_MODIFIERS }) return false
+            val base = normalizeBaseTitle(title)
+            if (base == seedBaseTitle && artist.equals(seed.artist, ignoreCase = true)) return false
+            if (base == seedBaseTitle && disallowed.isNotEmpty()) return false
+            return seenBaseKeys.add("${artist.trim().lowercase()}|$base")
+        }
+
+        // Process non-variant candidates before variant candidates so the clean studio
+        // version wins over a live/remix/cover duplicate with the same base title.
+        val ytOrderedByCleanliness = ytRawTracks.sortedBy { (t, _) ->
+            if ((variantModifiers(t.title) - seedModifiers).isEmpty()) 0 else 1
+        }
+        val ytCandidates = ytOrderedByCleanliness.mapNotNull { (t, weight) ->
+            if (!acceptCandidate(t.artist, t.title)) return@mapNotNull null
+            RadioCandidate(t.artist, t.title, t.videoId, weight, t.thumbnailUrl)
+        }
+
+        val lastFmScale = if (strongYtPool) LASTFM_BLEND_SCALE_WITH_STRONG_YT else 1f
+        val similarCandidates = similar.mapNotNull { s ->
+            if (!acceptCandidate(s.artist, s.title)) return@mapNotNull null
+            if (expectedScripts.isNotEmpty()) {
+                val candScripts = detectScripts("${s.title} ${s.artist}")
+                if (candScripts.isNotEmpty() && candScripts.none { it in expectedScripts }) {
+                    return@mapNotNull null
+                }
+            }
+            RadioCandidate(s.artist, s.title, null, s.match.coerceAtLeast(0.05f) * lastFmScale)
+        }
+
+        val neighborWeightSum = (ytCandidates.sumOf { it.weight.toDouble() } +
+            similarCandidates.sumOf { it.weight.toDouble() }).toFloat()
+        val seedWeight = if (neighborWeightSum <= 0f) 1f
+            else (SEED_SHARE / (1f - SEED_SHARE)) * neighborWeightSum
 
         val pool = ArrayList<RadioCandidate>()
         // Seed share: the seeded track first, then the seed artist's top tracks.
-        pool += RadioCandidate(seed.artist, seed.title, seed.ytVideoId, seedWeight)
-        seedTop.filterNot { it.title.equals(seed.title, ignoreCase = true) }
-            .forEach { pool += RadioCandidate(seed.artist, it.title, null, seedWeight) }
-        // Neighbors: each similar track, weighted by match; artist keyed for interleave.
-        for (s in similar) {
-            pool += RadioCandidate(s.artist, s.title, null, s.match.coerceAtLeast(0.05f))
+        pool += RadioCandidate(seed.artist, seed.title, seedVideoId, seedWeight)
+        seedTop.forEach { top ->
+            if (acceptCandidate(seed.artist, top.title)) {
+                pool += RadioCandidate(seed.artist, top.title, null, seedWeight)
+            }
         }
+        pool += ytCandidates
+        pool += similarCandidates
 
-        // YouTube Music fallback: if Last.fm gave no similar tracks (no API key, offline, or zero match)
-        if (similar.isEmpty()) {
-            val seedVideoId = seed.ytVideoId ?: yt.searchCanonicalVideoId(seed.artist, seed.title)
-            val related = seedVideoId?.let { runCatching { yt.getRelatedSongs(it) }.getOrNull() }.orEmpty()
-            if (related.isNotEmpty()) {
-                related.filterNot { it.title.equals(seed.title, ignoreCase = true) }.forEach { track ->
-                    pool += RadioCandidate(
-                        artist = track.artist,
-                        title = track.title,
-                        videoId = track.videoId,
-                        weight = 0.7f,
-                        thumbnailUrl = track.thumbnailUrl,
-                    )
-                }
-            } else {
-                val artistId = yt.resolveArtist(seed.artist)?.id
-                if (artistId != null) {
-                    val profile = runCatching { yt.getArtist(artistId) }.getOrNull()
-                    profile?.popular.orEmpty()
-                        .filterNot { it.title.equals(seed.title, ignoreCase = true) }
-                        .take(TRACKS_PER_ARTIST)
-                        .forEach { track ->
+        // Last-resort fallback: if neither YT Music Up Next/Related nor Last.fm produced
+        // anything beyond the seed, resolve the seed artist's profile & related artists.
+        if (ytCandidates.isEmpty() && similarCandidates.isEmpty()) {
+            val artistId = yt.resolveArtist(seed.artist)?.id
+            if (artistId != null) {
+                val profile = runCatching { yt.getArtist(artistId) }.getOrNull()
+                profile?.popular.orEmpty()
+                    .take(TRACKS_PER_ARTIST)
+                    .forEach { track ->
+                        if (acceptCandidate(track.artist, track.title)) {
                             pool += RadioCandidate(
                                 artist = track.artist,
                                 title = track.title,
@@ -302,9 +401,11 @@ class RadioStationGenerator @Inject constructor(
                                 thumbnailUrl = track.thumbnailUrl,
                             )
                         }
-                    profile?.related.orEmpty().take(5).forEach { rel ->
-                        val relPopular = runCatching { yt.getArtist(rel.id).popular.take(4) }.getOrDefault(emptyList())
-                        relPopular.forEach { track ->
+                    }
+                profile?.related.orEmpty().take(5).forEach { rel ->
+                    val relPopular = runCatching { yt.getArtist(rel.id).popular.take(4) }.getOrDefault(emptyList())
+                    relPopular.forEach { track ->
+                        if (acceptCandidate(track.artist, track.title)) {
                             pool += RadioCandidate(
                                 artist = track.artist,
                                 title = track.title,
@@ -318,8 +419,50 @@ class RadioStationGenerator @Inject constructor(
             }
         }
 
-        val session = RadioSession(seed, RadioInterleaver.order(pool).toMutableList(), mutableSetOf())
+        val session = RadioSession(seed, RadioInterleaver.order(pool).toMutableList(), mutableSetOf()).apply {
+            ytSeedVideoId = seedVideoId
+            ytContinuation = upNextPage?.continuation
+        }
         return session to drainBatch(session, FIRST_BATCH)
+    }
+
+    private data class Quadruple<A, B, C, D>(val first: A, val second: B, val third: C, val fourth: D)
+
+    private fun variantModifiers(title: String): Set<String> {
+        val lower = title.lowercase()
+        val found = HashSet<String>()
+        for (mod in VARIANT_MODIFIERS) {
+            if (Regex("""\b${Regex.escape(mod)}\b""").containsMatchIn(lower)) {
+                found += mod
+            }
+        }
+        return found
+    }
+
+    private fun normalizeBaseTitle(title: String): String =
+        title.lowercase()
+            .replace(PAREN_VARIANT_REGEX, " ")
+            .replace(DASH_VARIANT_REGEX, " ")
+            .replace(NON_WORD_REGEX, " ")
+            .trim()
+            .replace(WHITESPACE_REGEX, " ")
+
+    private fun detectScripts(text: String): Set<Character.UnicodeScript> {
+        val scripts = HashSet<Character.UnicodeScript>()
+        var i = 0
+        while (i < text.length) {
+            val cp = text.codePointAt(i)
+            val script = Character.UnicodeScript.of(cp)
+            if (script != Character.UnicodeScript.COMMON &&
+                script != Character.UnicodeScript.INHERITED &&
+                script != Character.UnicodeScript.UNKNOWN &&
+                script != Character.UnicodeScript.LATIN
+            ) {
+                scripts += script
+            }
+            i += Character.charCount(cp)
+        }
+        return scripts
     }
 
     companion object {
@@ -333,10 +476,26 @@ class RadioStationGenerator @Inject constructor(
         const val WIDEN_THRESHOLD = 6
         const val SONG_SIMILAR_POOL = 40
 
+        const val STRONG_YT_POOL_SIZE = 8
+        const val YT_UP_NEXT_WEIGHT = 1.0f
+        const val YT_RELATED_WEIGHT = 0.85f
+        const val LASTFM_BLEND_SCALE_WITH_STRONG_YT = 0.35f
+
         /** Extra candidates resolved ahead of a batch, to cover typical misses. */
         const val RESOLVE_SLACK = 3
 
         /** YouTube searches in flight at once while prefetching. */
         const val RESOLVE_PARALLELISM = 5
+
+        private val VARIANT_MODIFIERS = setOf(
+            "live", "slowed", "reverb", "remix", "cover", "karaoke", "8d", "nightcore", "sped up",
+        )
+        private val ALWAYS_UNWANTED_MODIFIERS = setOf("slowed", "reverb", "karaoke", "8d", "nightcore", "sped up")
+        private val PAREN_VARIANT_REGEX =
+            Regex("""[\(\[](?:[^)\]]*\b(?:live|slowed|reverb|remix|cover|karaoke|8d|nightcore|sped up|remaster(?:ed)?|acoustic|unplugged|official\s+(?:audio|video)|lyric\s+video)\b[^)\]]*)[\)\]]""")
+        private val DASH_VARIANT_REGEX =
+            Regex("""\s+-\s+.*\b(?:live|slowed|reverb|remix|cover|karaoke|8d|nightcore|sped up|remaster(?:ed)?)\b.*$""")
+        private val NON_WORD_REGEX = Regex("""[^\p{L}\p{N}\s]""")
+        private val WHITESPACE_REGEX = Regex("""\s+""")
     }
 }

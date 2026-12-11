@@ -21,6 +21,7 @@ import com.stash.data.ytmusic.model.PagedTracks
 import com.stash.data.ytmusic.model.SearchAllResults
 import com.stash.data.ytmusic.model.SearchResultSection
 import com.stash.data.ytmusic.model.TrackSummary
+import com.stash.data.ytmusic.model.UpNextRadioPage
 import com.stash.data.ytmusic.model.YTMusicPlaylist
 import com.stash.data.ytmusic.model.YTMusicTrack
 import kotlinx.serialization.json.JsonArray
@@ -1121,6 +1122,23 @@ class YTMusicApiClient @Inject constructor(
         }
         val related = innerTubeClient.browse(relatedId) ?: return null
         return RelatedResponseParser.songs(related)
+    }
+
+    /**
+     * Fetches YouTube Music's "Up Next" / Radio queue for [videoId] (defaulting to the
+     * `RDAMVM<videoId>` automix playlist) or the next page via [continuation].
+     */
+    suspend fun getUpNextRadio(
+        videoId: String,
+        playlistId: String = "RDAMVM$videoId",
+        continuation: String? = null,
+    ): UpNextRadioPage {
+        val response = innerTubeClient.next(
+            videoId = videoId,
+            playlistId = playlistId,
+            continuation = continuation,
+        ) ?: return UpNextRadioPage(emptyList(), null)
+        return RelatedResponseParser.upNextRadio(response)
     }
 
     /**

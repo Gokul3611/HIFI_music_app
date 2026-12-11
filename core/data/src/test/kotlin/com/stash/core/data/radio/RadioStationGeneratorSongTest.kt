@@ -77,4 +77,66 @@ class RadioStationGeneratorSongTest {
         // 11 searches back to back would take 5.5 s; in parallel a few rounds do.
         assertTrue("took ${testScheduler.currentTime} ms", testScheduler.currentTime <= 2_000)
     }
+
+    @Test fun `prioritizes yt music upNext and related, deduplicates variants, and filters cross-script lastfm`() = runTest {
+        val upNextTracks = (1..8).map { i ->
+            com.stash.data.ytmusic.model.TrackSummary(
+                videoId = "ytUp$i",
+                title = "Tamil Song $i",
+                artist = "Anirudh $i",
+                album = null,
+                durationSeconds = 200.0,
+                thumbnailUrl = "https://lh3.googleusercontent.com/t$i=w544-h544",
+            )
+        } + listOf(
+            // Variant of Tamil Song 1 (should be deduplicated) and unwanted slowed+reverb
+            com.stash.data.ytmusic.model.TrackSummary("ytLive1", "Tamil Song 1 (Live)", "Anirudh 1", null, 210.0, null),
+            com.stash.data.ytmusic.model.TrackSummary("ytSlow1", "Other Track (Slowed + Reverb)", "Anirudh 9", null, 240.0, null),
+        )
+        coEvery { yt.searchCanonicalVideoId("Anirudh Ravichander", "தமிழ் பாடல்") } returns "seedVid1"
+        coEvery { yt.getUpNextRadio("seedVid1", any(), any()) } returns
+            com.stash.data.ytmusic.model.UpNextRadioPage(upNextTracks, continuation = "CONT_1")
+        coEvery { yt.getRelatedSongs("seedVid1") } returns listOf(
+            com.stash.data.ytmusic.model.TrackSummary("ytRel1", "Related Tamil", "Harris Jayaraj", null, 210.0, null),
+        )
+        coEvery { lastFm.getSimilarTracks("Anirudh Ravichander", "தமிழ் பாடல்", any()) } returns Result.success(
+            listOf(
+                // Cross-script (Cyrillic) track should be filtered out when YT pool is strong
+                LastFmSimilarTrack("Russian Artist", "Песня", 1.0f),
+            ),
+        )
+        coEvery { lastFm.getArtistTopTracks(any(), any()) } returns Result.success(emptyList())
+
+        val (session, batch) = gen().start(RadioSeed.Song("தமிழ் பாடல்", "Anirudh Ravichander"))
+
+        assertTrue(batch.any { it.youtubeId == "ytUp1" })
+        assertTrue(batch.none { it.youtubeId == "ytLive1" })
+        assertTrue(batch.none { it.youtubeId == "ytSlow1" })
+        assertTrue(batch.none { it.artist == "Russian Artist" })
+        assertEquals("CONT_1", session.ytContinuation)
+    }
+
+    @Test fun `widen uses ytContinuation before falling back to lastfm neighbors`() = runTest {
+        val page1 = (1..8).map { i ->
+            com.stash.data.ytmusic.model.TrackSummary("p1_$i", "Track $i", "Artist $i", null, 180.0, null)
+        }
+        val page2 = (9..14).map { i ->
+            com.stash.data.ytmusic.model.TrackSummary("p2_$i", "Track $i", "Artist $i", null, 180.0, null)
+        }
+        coEvery { yt.getUpNextRadio("seedVid", any(), null) } returns
+            com.stash.data.ytmusic.model.UpNextRadioPage(page1, continuation = "CONT_NEXT")
+        coEvery { yt.getUpNextRadio("seedVid", any(), "CONT_NEXT") } returns
+            com.stash.data.ytmusic.model.UpNextRadioPage(page2, continuation = null)
+        coEvery { yt.getRelatedSongs("seedVid") } returns emptyList()
+        coEvery { lastFm.getSimilarTracks(any(), any(), any()) } returns Result.success(emptyList())
+        coEvery { lastFm.getArtistTopTracks(any(), any()) } returns Result.success(emptyList())
+
+        val g = gen()
+        val (session, first) = g.start(RadioSeed.Song("Seed", "Seed Artist", ytVideoId = "seedVid"))
+        val second = g.nextBatch(session)
+
+        assertTrue(first.isNotEmpty())
+        assertTrue("second batch contains tracks from ytContinuation page 2",
+            second.any { it.youtubeId?.startsWith("p2_") == true })
+    }
 }

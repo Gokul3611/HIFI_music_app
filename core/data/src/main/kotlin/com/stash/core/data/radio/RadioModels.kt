@@ -37,6 +37,10 @@ class RadioSession internal constructor(
     /** True once the pool is exhausted and no further widening is possible. */
     internal var exhausted: Boolean = false
 
+    /** YouTube Music Up Next radio continuation token and seed videoId for song-radio paging. */
+    internal var ytContinuation: String? = null
+    internal var ytSeedVideoId: String? = null
+
     /**
      * Neighbors not yet used, consumed NEIGHBOR_POOL at a time by widening.
      * This is what keeps the station extending: artist radio fills it at start

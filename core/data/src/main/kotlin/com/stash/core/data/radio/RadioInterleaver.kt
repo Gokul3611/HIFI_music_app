@@ -10,6 +10,8 @@ package com.stash.core.data.radio
  * avoids back-to-back repeats while alternatives remain. No I/O — unit-testable.
  */
 object RadioInterleaver {
+    private const val ARTIST_COOLDOWN_WINDOW = 2
+
     fun order(pool: List<RadioCandidate>): List<RadioCandidate> {
         if (pool.size <= 1) return pool
         // Per-artist FIFO queues, and each artist's weight (candidates of one
@@ -22,19 +24,24 @@ object RadioInterleaver {
         }
         val credit = HashMap<String, Float>().apply { queues.keys.forEach { this[it] = 0f } }
         val out = ArrayList<RadioCandidate>(pool.size)
+        val recentArtists = ArrayDeque<String>(ARTIST_COOLDOWN_WINDOW + 1)
         var previous: String? = null
         repeat(pool.size) {
             for (a in queues.keys) if (queues.getValue(a).isNotEmpty()) {
                 credit[a] = credit.getValue(a) + weights.getValue(a)
             }
-            // Highest-credit non-empty artist that isn't `previous`; fall back to
-            // `previous` only if it's the sole remaining non-empty artist.
+            // Prefer artists outside the cooldown window; if all remaining artists
+            // are in cooldown, avoid repeating `previous`; fall back to `previous`
+            // only if it's the sole remaining non-empty artist.
             val nonEmpty = queues.keys.filter { queues.getValue(it).isNotEmpty() }
-            val pick = (nonEmpty.filter { it != previous }.maxByOrNull { credit.getValue(it) }
-                ?: nonEmpty.first())
+            val pick = nonEmpty.filter { it !in recentArtists }.maxByOrNull { credit.getValue(it) }
+                ?: nonEmpty.filter { it != previous }.maxByOrNull { credit.getValue(it) }
+                ?: nonEmpty.first()
             out.add(queues.getValue(pick).removeFirst())
             credit[pick] = credit.getValue(pick) - 1f
             previous = pick
+            recentArtists.addLast(pick)
+            if (recentArtists.size > ARTIST_COOLDOWN_WINDOW) recentArtists.removeFirst()
         }
         return out
     }

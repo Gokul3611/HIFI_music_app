@@ -368,11 +368,19 @@ class InnerTubeClient @Inject constructor(
      * @param videoId The YouTube video ID.
      * @return The parsed JSON response, or null on failure.
      */
-    suspend fun next(videoId: String): JsonObject? = withContext(Dispatchers.IO) {
+    suspend fun next(
+        videoId: String,
+        playlistId: String? = null,
+        params: String? = null,
+        continuation: String? = null,
+    ): JsonObject? = withContext(Dispatchers.IO) {
         val variant = InnerTubeVariant.WEB_REMIX
         val body = buildJsonObject {
             put("context", buildContext(variant))
-            put("videoId", videoId)
+            if (videoId.isNotBlank()) put("videoId", videoId)
+            if (!playlistId.isNullOrBlank()) put("playlistId", playlistId)
+            if (!params.isNullOrBlank()) put("params", params)
+            if (!continuation.isNullOrBlank()) put("continuation", continuation)
         }
         executeRequest("$BASE_URL/next", body, null, variant)
     }

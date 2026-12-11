@@ -1,9 +1,28 @@
 package com.stash.core.media.recommendation
 
+import com.stash.core.data.genre.ArtistGenreKey
 import com.stash.core.model.Track
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.abs
+import kotlin.math.sqrt
+
+/**
+ * Optional pre-fetched local library signals used by [LocalRecommendationEngine.findSimilarTracksWithContext]
+ * to rank autoplay candidates with playlist co-membership, listening-session co-plays,
+ * Last.fm track tags, artist genres, and skip/completion feedback.
+ */
+data class LocalRecommendationContext(
+    val coPlaylistTrackIds: Map<Long, Int> = emptyMap(),
+    val adjacentPlaylistTrackIds: Set<Long> = emptySet(),
+    val sessionCoPlayCounts: Map<Long, Int> = emptyMap(),
+    val seedTags: Map<String, Float> = emptyMap(),
+    val candidateTags: Map<Long, Map<String, Float>> = emptyMap(),
+    val seedGenres: Map<String, Float> = emptyMap(),
+    val candidateGenres: Map<String, Map<String, Float>> = emptyMap(),
+    val skipRates: Map<Long, Float> = emptyMap(),
+    val completionRates: Map<Long, Float> = emptyMap(),
+)
 
 /**
  * Stylistic genre and mood families for audio continuity.
@@ -22,16 +41,33 @@ enum class StyleCluster {
     GENERAL,
 }
 
+private enum class ScriptFamily {
+    LATIN_OR_UNKNOWN,
+    TAMIL,
+    DEVANAGARI,
+    TELUGU,
+    KANNADA,
+    MALAYALAM,
+    ARABIC,
+    CYRILLIC,
+    CJK,
+    HANGUL,
+}
+
 /**
  * Precomputed metadata profile for O(N) feature extraction and fast similarity scoring.
  */
 private class TrackProfile(
     val track: Track,
     val cluster: StyleCluster,
+    val script: ScriptFamily,
     val artistLower: String,
+    val artistGenreKey: String,
     val artistTokens: Set<String>,
     val albumLower: String,
     val titleKeywords: Set<String>,
+    val normalizedTitle: String,
+    val isVariant: Boolean,
 )
 
 /**
@@ -58,8 +94,25 @@ class LocalRecommendationEngine @Inject constructor() {
         pool: List<Track>,
         excludeIds: Set<Long> = emptySet(),
         limit: Int = 5,
+        strict: Boolean = false,
+    ): List<Track> = findSimilarTracksWithContext(
+        seed = seed,
+        pool = pool,
+        context = LocalRecommendationContext(),
+        excludeIds = excludeIds,
+        limit = limit,
+        strict = strict,
+    )
+
+    fun findSimilarTracksWithContext(
+        seed: Track,
+        pool: List<Track>,
+        context: LocalRecommendationContext,
+        excludeIds: Set<Long> = emptySet(),
+        limit: Int = 5,
+        strict: Boolean = true,
     ): List<Track> {
-        if (pool.isEmpty()) return emptyList()
+        if (pool.isEmpty() || limit <= 0) return emptyList()
 
         val seedProfile = profileOf(seed)
 
@@ -71,24 +124,33 @@ class LocalRecommendationEngine @Inject constructor() {
             }
             .map { candidate ->
                 val candProfile = profileOf(candidate)
-                candidate to scorePair(seedProfile, candProfile)
+                candProfile to scorePair(
+                    seed = seedProfile,
+                    candidate = candProfile,
+                    context = context,
+                    requireCoreAffinity = strict,
+                )
             }
-            // Disqualify strong incompatibilities (negative total score)
+            // Disqualify strong incompatibilities (negative or zero total score)
             .filter { it.second > 0.0 }
             .sortedByDescending { it.second }
-            .map { it.first }
-            .take(limit)
             .toList()
 
-        // Fallback: If library has very few songs or scores were sparse, return remaining pool
-        if (scored.isEmpty()) {
+        val selected = selectDiverseTop(
+            scored = scored,
+            seedNormalizedTitle = seedProfile.normalizedTitle,
+            limit = limit,
+        )
+
+        // Never fall back to random unrelated tracks in strict mode (autoplay fallback)
+        if (selected.isEmpty() && !strict) {
             return pool
                 .filter { it.id != seed.id && it.id !in excludeIds }
                 .shuffled()
                 .take(limit)
         }
 
-        return scored
+        return selected
     }
 
     /**
@@ -147,35 +209,55 @@ class LocalRecommendationEngine @Inject constructor() {
         return result
     }
 
-    private fun scorePair(seed: TrackProfile, candidate: TrackProfile): Double {
-        var score = 0.0
+    private fun scorePair(
+        seed: TrackProfile,
+        candidate: TrackProfile,
+        context: LocalRecommendationContext = LocalRecommendationContext(),
+        requireCoreAffinity: Boolean = false,
+    ): Double {
+        var coreScore = 0.0
+
+        // 0. Script / language family barrier (prevents e.g. Tamil <-> Hindi cross-pollination)
+        if (seed.script != ScriptFamily.LATIN_OR_UNKNOWN && candidate.script != ScriptFamily.LATIN_OR_UNKNOWN) {
+            if (seed.script != candidate.script) return -200.0
+        }
 
         // 1. Stylistic Family Continuity & Compatibility Barrier
-        score += computeStyleAffinity(seed.cluster, candidate.cluster)
+        coreScore += computeStyleAffinity(seed.cluster, candidate.cluster)
 
         // 2. Primary Artist affinity & Collaboration matching
+        var artistMatched = false
         if (seed.artistLower.isNotEmpty() && candidate.artistLower.isNotEmpty()) {
             if (seed.artistLower == candidate.artistLower) {
-                score += 50.0
+                coreScore += 50.0
+                artistMatched = true
             } else if (
                 seed.artistLower.contains(candidate.artistLower) ||
                 candidate.artistLower.contains(seed.artistLower)
             ) {
-                score += 35.0
+                coreScore += 35.0
+                artistMatched = true
             } else if (seed.artistTokens.isNotEmpty() && candidate.artistTokens.isNotEmpty()) {
                 var sharedCount = 0
                 for (t in seed.artistTokens) {
                     if (t in candidate.artistTokens) sharedCount++
                 }
                 if (sharedCount > 0) {
-                    score += sharedCount * 35.0
+                    coreScore += sharedCount * 35.0
+                    artistMatched = true
                 }
             }
         }
 
+        if (!artistMatched && seed.script != candidate.script &&
+            (seed.script != ScriptFamily.LATIN_OR_UNKNOWN || candidate.script != ScriptFamily.LATIN_OR_UNKNOWN)
+        ) {
+            return -150.0
+        }
+
         // 3. Album context
         if (seed.albumLower.isNotEmpty() && candidate.albumLower.isNotEmpty() && seed.albumLower == candidate.albumLower) {
-            score += 25.0
+            coreScore += 25.0
         }
 
         // 4. Keyword / title overlap
@@ -185,9 +267,53 @@ class LocalRecommendationEngine @Inject constructor() {
                 if (k in candidate.titleKeywords) sharedKeywords++
             }
             if (sharedKeywords > 0) {
-                score += sharedKeywords * 16.0
+                coreScore += sharedKeywords * 16.0
             }
         }
+
+        // 4b. Co-playlist membership (+45 per shared user playlist, +20 if adjacent)
+        val sharedPlaylists = context.coPlaylistTrackIds[candidate.track.id] ?: 0
+        if (sharedPlaylists > 0) {
+            coreScore += sharedPlaylists * 45.0
+        }
+        if (candidate.track.id in context.adjacentPlaylistTrackIds) {
+            coreScore += 20.0
+        }
+
+        // 4c. Session co-play (+15..+35 for tracks played in the same 30-min listening session)
+        val sessionCoPlays = context.sessionCoPlayCounts[candidate.track.id] ?: 0
+        if (sessionCoPlays > 0) {
+            coreScore += (10.0 + sessionCoPlays * 5.0).coerceIn(15.0, 35.0)
+        }
+
+        // 4d. L2 tag cosine similarity (+50 * cosine)
+        if (context.seedTags.isNotEmpty()) {
+            val candTags = context.candidateTags[candidate.track.id]
+            if (!candTags.isNullOrEmpty()) {
+                val cosine = cosineSimilarity(context.seedTags, candTags)
+                if (cosine > 0.0) {
+                    coreScore += 50.0 * cosine
+                }
+            }
+        }
+
+        // 4e. Artist genre overlap (+35 * overlap)
+        if (context.seedGenres.isNotEmpty()) {
+            val candGenres = context.candidateGenres[candidate.artistGenreKey]
+                ?: context.candidateGenres[candidate.artistLower]
+            if (!candGenres.isNullOrEmpty()) {
+                val overlap = cosineSimilarity(context.seedGenres, candGenres)
+                if (overlap > 0.0) {
+                    coreScore += 35.0 * overlap
+                }
+            }
+        }
+
+        if (requireCoreAffinity && coreScore <= 0.0) {
+            return coreScore
+        }
+
+        var score = coreScore
 
         // 5. Duration & tempo proximity
         val seedDuration = seed.track.durationMs
@@ -221,6 +347,21 @@ class LocalRecommendationEngine @Inject constructor() {
         }
         score += (candidate.track.playCount * 0.5).coerceAtMost(12.0)
 
+        // 7b. Completion-rate boost (+12 max) & heavy skip-rate penalty (-50 when skipRate >= 0.5)
+        val completionRate = context.completionRates[candidate.track.id]
+        if (completionRate != null && completionRate > 0f) {
+            score += completionRate.coerceIn(0f, 1f) * 12.0
+        }
+        val skipRate = context.skipRates[candidate.track.id]
+        if (skipRate != null && skipRate >= 0.5f) {
+            score -= 50.0
+        }
+
+        // Prefer canonical/original tracks over live/slowed/reverb/remix variants when seed is original
+        if (candidate.isVariant && !seed.isVariant) {
+            score -= 5.0
+        }
+
         // 8. Controlled pseudo-random jitter
         val jitter = ((candidate.track.id.hashCode() and 0x7FFFFFFF) % 7) * 0.5
         score += jitter
@@ -228,14 +369,140 @@ class LocalRecommendationEngine @Inject constructor() {
         return score
     }
 
-    private fun profileOf(track: Track): TrackProfile = TrackProfile(
-        track = track,
-        cluster = detectStyleCluster(track),
-        artistLower = track.artist.trim().lowercase(),
-        artistTokens = extractArtistTokens(track.artist),
-        albumLower = track.album.trim().lowercase(),
-        titleKeywords = extractKeywords(track.title),
-    )
+    private fun profileOf(track: Track): TrackProfile {
+        val artistLower = track.artist.trim().lowercase()
+        val artistGenreKey = ArtistGenreKey.of(track.artist).lowercase().ifEmpty { artistLower }
+        val normalizedTitle = normalizeTitleForDedup(track.title)
+        val collapsedTitle = track.title.lowercase().replace(WHITESPACE_REGEX, " ").trim()
+        return TrackProfile(
+            track = track,
+            cluster = detectStyleCluster(track),
+            script = detectScriptFamily("${track.title} ${track.artist} ${track.album}"),
+            artistLower = artistLower,
+            artistGenreKey = artistGenreKey,
+            artistTokens = extractArtistTokens(track.artist),
+            albumLower = track.album.trim().lowercase(),
+            titleKeywords = extractKeywords(track.title),
+            normalizedTitle = normalizedTitle,
+            isVariant = normalizedTitle.isNotEmpty() && normalizedTitle != collapsedTitle,
+        )
+    }
+
+    private fun selectDiverseTop(
+        scored: List<Pair<TrackProfile, Double>>,
+        seedNormalizedTitle: String,
+        limit: Int,
+    ): List<Track> {
+        if (scored.isEmpty() || limit <= 0) return emptyList()
+
+        val picked = ArrayList<Track>(limit)
+        val pickedTitles = HashSet<String>().apply { add(seedNormalizedTitle) }
+        val artistCounts = HashMap<String, Int>()
+        val deferred = ArrayList<TrackProfile>()
+        var lastArtist: String? = null
+
+        // Pass 1: respect per-artist cap and avoid consecutive same-artist tracks
+        for ((profile, _) in scored) {
+            if (picked.size >= limit) break
+            val normTitle = profile.normalizedTitle
+            if (normTitle in pickedTitles) continue
+
+            val artistKey = profile.artistGenreKey.ifEmpty { profile.artistLower }
+            val count = artistCounts[artistKey] ?: 0
+            val isSameAsLast = lastArtist != null && artistKey.isNotEmpty() && artistKey == lastArtist
+            if (artistKey.isNotEmpty() && (count >= MAX_TRACKS_PER_ARTIST || isSameAsLast)) {
+                deferred.add(profile)
+                continue
+            }
+
+            pickedTitles.add(normTitle)
+            picked.add(profile.track)
+            if (artistKey.isNotEmpty()) {
+                artistCounts[artistKey] = count + 1
+                lastArtist = artistKey
+            }
+        }
+
+        // Pass 2: fill remaining slots from deferred candidates while still respecting per-artist cap if possible
+        if (picked.size < limit && deferred.isNotEmpty()) {
+            val overflow = ArrayList<TrackProfile>()
+            for (profile in deferred) {
+                if (picked.size >= limit) break
+                val normTitle = profile.normalizedTitle
+                if (normTitle in pickedTitles) continue
+                val artistKey = profile.artistGenreKey.ifEmpty { profile.artistLower }
+                val count = artistCounts[artistKey] ?: 0
+                if (artistKey.isNotEmpty() && count >= MAX_TRACKS_PER_ARTIST) {
+                    overflow.add(profile)
+                    continue
+                }
+                pickedTitles.add(normTitle)
+                picked.add(profile.track)
+                if (artistKey.isNotEmpty()) {
+                    artistCounts[artistKey] = count + 1
+                }
+            }
+            // Pass 3: if library only has tracks from one artist, fill remaining up to limit
+            for (profile in overflow) {
+                if (picked.size >= limit) break
+                val normTitle = profile.normalizedTitle
+                if (pickedTitles.add(normTitle)) {
+                    picked.add(profile.track)
+                }
+            }
+        }
+
+        return picked
+    }
+
+    private fun cosineSimilarity(a: Map<String, Float>, b: Map<String, Float>): Double {
+        if (a.isEmpty() || b.isEmpty()) return 0.0
+        var dot = 0.0
+        var normA = 0.0
+        var normB = 0.0
+        for ((k, va) in a) {
+            val fa = va.toDouble()
+            normA += fa * fa
+            val vb = b[k]
+            if (vb != null) {
+                dot += fa * vb.toDouble()
+            }
+        }
+        if (dot <= 0.0 || normA <= 0.0) return 0.0
+        for (vb in b.values) {
+            val fb = vb.toDouble()
+            normB += fb * fb
+        }
+        if (normB <= 0.0) return 0.0
+        return (dot / (sqrt(normA) * sqrt(normB))).coerceIn(0.0, 1.0)
+    }
+
+    private fun normalizeTitleForDedup(title: String): String {
+        if (title.isBlank()) return ""
+        return title.lowercase()
+            .replace(VARIANT_PAREN_REGEX, " ")
+            .replace(VARIANT_DASH_SUFFIX_REGEX, " ")
+            .replace(WHITESPACE_REGEX, " ")
+            .trim()
+    }
+
+    private fun detectScriptFamily(text: String): ScriptFamily {
+        for (ch in text) {
+            val code = ch.code
+            when {
+                code in 0x0B80..0x0BFF -> return ScriptFamily.TAMIL
+                code in 0x0900..0x097F -> return ScriptFamily.DEVANAGARI
+                code in 0x0C00..0x0C7F -> return ScriptFamily.TELUGU
+                code in 0x0C80..0x0CFF -> return ScriptFamily.KANNADA
+                code in 0x0D00..0x0D7F -> return ScriptFamily.MALAYALAM
+                code in 0x0600..0x06FF -> return ScriptFamily.ARABIC
+                code in 0x0400..0x04FF -> return ScriptFamily.CYRILLIC
+                code in 0x4E00..0x9FFF -> return ScriptFamily.CJK
+                code in 0xAC00..0xD7AF -> return ScriptFamily.HANGUL
+            }
+        }
+        return ScriptFamily.LATIN_OR_UNKNOWN
+    }
 
     /**
      * Calculates compatibility score between style clusters.
@@ -353,10 +620,19 @@ class LocalRecommendationEngine @Inject constructor() {
 
     private companion object {
         const val CHAIN_LOOKAHEAD_WINDOW = 60
+        const val MAX_TRACKS_PER_ARTIST = 2
 
         val ARTIST_SPLIT_REGEX = Regex("(?i)\\b(feat\\.?|ft\\.?|with|featuring|vs\\.?|and)\\b")
         val NON_ALNUM_REGEX = Regex("[^a-z0-9\\s]")
         val WHITESPACE_REGEX = Regex("\\s+")
+        val VARIANT_PAREN_REGEX = Regex(
+            """[\[(][^\])]*(?:\blive\b|\bslowed\b|\breverb\b|\bremix\b|\bacoustic\b|\bunplugged\b|\binstrumental\b|\bsped up\b|\bnightcore\b|\b8d\b|\blofi\b|\blo-fi\b|\bedit\b|\bversion\b|\bmix\b|\bremaster\b|\bradio\b|\bkaraoke\b|\bcover\b)[^\])]*[\])]""",
+            RegexOption.IGNORE_CASE,
+        )
+        val VARIANT_DASH_SUFFIX_REGEX = Regex(
+            """\s+-\s+(?:.*\b(?:live|slowed|reverb|remix|acoustic|unplugged|instrumental|sped up|nightcore|lofi|lo-fi|edit|version|mix|remaster|karaoke|cover)\b.*)$""",
+            RegexOption.IGNORE_CASE,
+        )
         val STOP_WORDS = setOf("the", "a", "an", "and", "or", "feat", "ft", "in", "on", "at", "to", "for", "of", "with")
 
         val ROMANTIC_WORDS = arrayOf(

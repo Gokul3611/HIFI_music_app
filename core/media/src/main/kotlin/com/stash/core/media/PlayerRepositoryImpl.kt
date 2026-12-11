@@ -128,6 +128,11 @@ class PlayerRepositoryImpl @Inject constructor(
     private val browserOutputs: com.stash.core.media.cast.BrowserOutputs? = null,
     private val localRecommendationEngine: com.stash.core.media.recommendation.LocalRecommendationEngine =
         com.stash.core.media.recommendation.LocalRecommendationEngine(),
+    private val playlistDao: com.stash.core.data.db.dao.PlaylistDao? = null,
+    private val trackTagDao: com.stash.core.data.db.dao.TrackTagDao? = null,
+    private val artistGenreDao: com.stash.core.data.db.dao.ArtistGenreDao? = null,
+    private val listeningEventDao: com.stash.core.data.db.dao.ListeningEventDao? = null,
+    private val trackSkipEventDao: com.stash.core.data.db.dao.TrackSkipEventDao? = null,
 ) : PlayerRepository {
 
     /**
@@ -391,7 +396,20 @@ class PlayerRepositoryImpl @Inject constructor(
                     val track = state.currentTrack ?: return@collect
                     autoplayTriedTrackId = track.id
 
-                    // 1. Local intelligent similarity (zero network, fast, works offline)
+                    // 1. Primary: Stock Stash remote radio (Last.fm + YouTube Music related tracks)
+                    val result = startRadio(
+                        com.stash.core.data.radio.RadioSeed.Song(track.title, track.artist, track.youtubeId),
+                        keepCurrent = true,
+                    )
+                    Log.i(TAG, "Autoplay radio from '${track.title}' by ${track.artist}: $result")
+                    if (result is RadioStartResult.Started) return@collect
+
+                    if (result is RadioStartResult.PlayerNotReady) {
+                        autoplayTriedTrackId = null
+                        return@collect
+                    }
+
+                    // 2. Offline / fallback: strict local similarity (same artist/album/script/vibe, never random)
                     val similarTracks = getSimilarTracks(track, limit = 5)
                     if (similarTracks.isNotEmpty()) {
                         val controller = controllerDeferred?.takeIf { it.mediaItemCount > 0 }
@@ -399,19 +417,8 @@ class PlayerRepositoryImpl @Inject constructor(
                             val queued = similarTracks.map { it.withQueueIdentity() }
                             currentQueueTracks = currentQueueTracks + queued
                             controller.addMediaItems(queued.map { it.toQueueMediaItem() })
-                            Log.i(TAG, "Autoplay: appended ${queued.size} locally recommended similar tracks for '${track.title}'")
-                            return@collect
+                            Log.i(TAG, "Autoplay: appended ${queued.size} offline similar tracks for '${track.title}'")
                         }
-                    }
-
-                    // 2. Remote radio fallback if local recommendations were exhausted
-                    val result = startRadio(
-                        com.stash.core.data.radio.RadioSeed.Song(track.title, track.artist, track.youtubeId),
-                        keepCurrent = true,
-                    )
-                    Log.i(TAG, "Autoplay remote radio fallback from '${track.title}' by ${track.artist}: $result")
-                    if (result !is RadioStartResult.Started) {
-                        autoplayTriedTrackId = null
                     }
                 }
         }
@@ -1668,8 +1675,8 @@ class PlayerRepositoryImpl @Inject constructor(
     }
 
     override suspend fun getSimilarTracks(seed: Track, limit: Int): List<Track> {
-        val pool = withContext(Dispatchers.IO) {
-            try {
+        val (pool, context) = withContext(Dispatchers.IO) {
+            val resolvedPool = try {
                 val downloaded = musicRepository.getAllDownloadedTracks()
                 if (downloaded.isNotEmpty()) {
                     downloaded
@@ -1685,9 +1692,164 @@ class PlayerRepositoryImpl @Inject constructor(
             } catch (e: Exception) {
                 librarySnapshot
             }
+            val recContext = buildLocalRecommendationContext(seed, resolvedPool)
+            resolvedPool to recContext
         }
         val queuedIds = currentQueueTracks.map { it.id }.toSet()
-        return localRecommendationEngine.findSimilarTracks(seed, pool, queuedIds, limit)
+        return localRecommendationEngine.findSimilarTracksWithContext(
+            seed = seed,
+            pool = pool,
+            context = context,
+            excludeIds = queuedIds,
+            limit = limit,
+            strict = true,
+        )
+    }
+
+    private suspend fun buildLocalRecommendationContext(
+        seed: Track,
+        pool: List<Track>,
+    ): com.stash.core.media.recommendation.LocalRecommendationContext {
+        if (pool.isEmpty()) return com.stash.core.media.recommendation.LocalRecommendationContext()
+        val now = System.currentTimeMillis()
+        val candidateIds = pool.asSequence().map { it.id }.distinct().toList()
+
+        // 1. Co-playlist membership + immediate neighbours in active user playlists
+        val coPlaylistCounts = HashMap<Long, Int>()
+        val adjacentPlaylistIds = HashSet<Long>()
+        runCatching {
+            val dao = playlistDao ?: return@runCatching
+            val seedPlaylistIds = dao.playlistIdsForTrack(seed.id)
+            if (seedPlaylistIds.isEmpty()) return@runCatching
+            val seedSet = seedPlaylistIds.toSet()
+            val userPlaylistIds = dao.getAllForBackupMerge()
+                .asSequence()
+                .filter {
+                    it.id in seedSet &&
+                        it.isActive &&
+                        it.type == com.stash.core.model.PlaylistType.CUSTOM
+                }
+                .map { it.id }
+                .toList()
+            if (userPlaylistIds.isEmpty()) return@runCatching
+
+            val crossRefs = userPlaylistIds.chunked(500).flatMap { dao.getCrossRefsForPlaylists(it) }
+            val byPlaylist = crossRefs
+                .asSequence()
+                .filter { it.removedAt == null }
+                .groupBy { it.playlistId }
+            for (refs in byPlaylist.values) {
+                val sorted = refs.sortedBy { it.position }
+                val seenInPlaylist = HashSet<Long>()
+                for (idx in sorted.indices) {
+                    val tid = sorted[idx].trackId
+                    if (tid != seed.id && seenInPlaylist.add(tid)) {
+                        coPlaylistCounts[tid] = (coPlaylistCounts[tid] ?: 0) + 1
+                    }
+                    if (tid == seed.id) {
+                        if (idx > 0 && sorted[idx - 1].trackId != seed.id) {
+                            adjacentPlaylistIds.add(sorted[idx - 1].trackId)
+                        }
+                        if (idx + 1 < sorted.size && sorted[idx + 1].trackId != seed.id) {
+                            adjacentPlaylistIds.add(sorted[idx + 1].trackId)
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Session co-plays (within 30-min listening session over last 90 days)
+        val sessionCoPlayCounts = HashMap<Long, Int>()
+        runCatching {
+            val dao = listeningEventDao ?: return@runCatching
+            val stamps = dao.playStampsSince(now - 90L * 24 * 60 * 60 * 1000)
+            val seedTimes = stamps.asSequence()
+                .filter { it.trackId == seed.id }
+                .map { it.startedAt }
+                .toList()
+            if (seedTimes.isEmpty()) return@runCatching
+            val sessionWindowMs = 30L * 60 * 1000
+            for (stamp in stamps) {
+                if (stamp.trackId == seed.id) continue
+                if (seedTimes.any { kotlin.math.abs(stamp.startedAt - it) <= sessionWindowMs }) {
+                    sessionCoPlayCounts[stamp.trackId] = (sessionCoPlayCounts[stamp.trackId] ?: 0) + 1
+                }
+            }
+        }
+
+        // 3. Last.fm track tags
+        var seedTags: Map<String, Float> = emptyMap()
+        val candidateTags = HashMap<Long, Map<String, Float>>()
+        runCatching {
+            val dao = trackTagDao ?: return@runCatching
+            val allIds = (candidateIds + seed.id).distinct()
+            val rows = dao.getByTracks(allIds)
+            val grouped = rows.asSequence()
+                .filter { it.tag != "__untaggable__" }
+                .groupBy({ it.trackId }, { it.tag.lowercase() to it.weight })
+                .mapValues { (_, pairs) -> pairs.toMap() }
+            seedTags = grouped[seed.id].orEmpty()
+            for (id in candidateIds) {
+                grouped[id]?.let { if (it.isNotEmpty()) candidateTags[id] = it }
+            }
+        }
+
+        // 4. Cached artist genres
+        var seedGenres: Map<String, Float> = emptyMap()
+        val candidateGenres = HashMap<String, Map<String, Float>>()
+        runCatching {
+            val dao = artistGenreDao ?: return@runCatching
+            val rows = dao.observeAll().firstOrNull().orEmpty()
+            for (row in rows) {
+                if (row.status != com.stash.core.data.db.entity.ArtistGenreEntity.STATUS_TAGGED) continue
+                val decoded = com.stash.core.data.genre.GenreNormalizer.renormalize(
+                    com.stash.core.data.genre.WeightedGenreCodec.decode(row.genres),
+                )
+                if (decoded.isNotEmpty()) {
+                    candidateGenres[row.artistName.lowercase()] = decoded.associate { it.genre to it.weight }
+                }
+            }
+            val seedKey = com.stash.core.data.genre.ArtistGenreKey.of(seed.artist).lowercase()
+            seedGenres = candidateGenres[seedKey]
+                ?: candidateGenres[seed.artist.trim().lowercase()]
+                ?: emptyMap()
+        }
+
+        // 5. Skip rates (60d window) & completion rates (60d window)
+        val skipRates = HashMap<Long, Float>()
+        val statsWindowMs = now - 60L * 24 * 60 * 60 * 1000
+        runCatching {
+            val dao = trackSkipEventDao ?: return@runCatching
+            val stats = dao.getSkipStatsSince(candidateIds, statsWindowMs)
+            for (row in stats) {
+                if (row.skips > 0) {
+                    skipRates[row.trackId] = row.skips.toFloat() / maxOf(row.plays, 1).toFloat()
+                }
+            }
+        }
+
+        val completionRates = HashMap<Long, Float>()
+        runCatching {
+            val dao = listeningEventDao ?: return@runCatching
+            val stats = dao.getCompletionStatsSince(candidateIds, statsWindowMs)
+            for (row in stats) {
+                if (row.total > 0) {
+                    completionRates[row.trackId] = row.completed.toFloat() / row.total.toFloat()
+                }
+            }
+        }
+
+        return com.stash.core.media.recommendation.LocalRecommendationContext(
+            coPlaylistTrackIds = coPlaylistCounts,
+            adjacentPlaylistTrackIds = adjacentPlaylistIds,
+            sessionCoPlayCounts = sessionCoPlayCounts,
+            seedTags = seedTags,
+            candidateTags = candidateTags,
+            seedGenres = seedGenres,
+            candidateGenres = candidateGenres,
+            skipRates = skipRates,
+            completionRates = completionRates,
+        )
     }
 
     /** Append the next generated batch to the station queue. Single-flight via

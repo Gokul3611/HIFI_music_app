@@ -47,4 +47,19 @@ class RadioInterleaverTest {
         val maxNeighbor = out.filter { it.artist != "Seed" }.groupingBy { it.artist }.eachCount().values.max()
         assertTrue("seed $seedCount should be >= max neighbor $maxNeighbor", seedCount >= maxNeighbor)
     }
+
+    @Test fun `respects artist cooldown window when enough distinct artists exist`() {
+        val pool = buildList {
+            repeat(3) { add(cand("A", "a$it", 2f)) }
+            repeat(3) { add(cand("B", "b$it", 1f)) }
+            repeat(3) { add(cand("C", "c$it", 1f)) }
+            repeat(3) { add(cand("D", "d$it", 1f)) }
+        }
+        val out = RadioInterleaver.order(pool)
+        // With 4 artists and cooldown=2, no artist should repeat at i-1 or i-2 while 3+ artists remain
+        for (i in 2 until out.size - 2) {
+            assertTrue("artist ${out[i].artist} repeated within cooldown at $i",
+                out[i].artist != out[i - 1].artist && out[i].artist != out[i - 2].artist)
+        }
+    }
 }

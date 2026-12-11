@@ -96,7 +96,7 @@ class RelatedResponseParserTest {
     fun `getRelatedSongs makes the two calls, next then the related tab's browse`() = runTest {
         val inner = mock<InnerTubeClient>()
         runBlocking {
-            whenever(inner.next(eq("lYBUbBu4W08"))).thenReturn(fixture("next_never_gonna.json"))
+            whenever(inner.next(eq("lYBUbBu4W08"), anyOrNull(), anyOrNull(), anyOrNull())).thenReturn(fixture("next_never_gonna.json"))
             whenever(inner.browse(eq("MPTRt_dcYZhAh5urI-1"), anyOrNull())).thenReturn(fixture("related_never_gonna.json"))
         }
         val songs = YTMusicApiClient(inner).getRelatedSongs("lYBUbBu4W08")
@@ -111,7 +111,7 @@ class RelatedResponseParserTest {
         val next = fixture("next_never_gonna.json")
         val noRelated = withTabs(next) { tabs -> tabs.take(2) }
         runBlocking {
-            whenever(inner.next(eq("x"))).thenReturn(noRelated)
+            whenever(inner.next(eq("x"), anyOrNull(), anyOrNull(), anyOrNull())).thenReturn(noRelated)
         }
         // YouTube moving the tab would otherwise read as no related songs for every seed, kept for the day
         assertNull(YTMusicApiClient(inner).getRelatedSongs("x"))
@@ -121,7 +121,109 @@ class RelatedResponseParserTest {
         assertEquals(4, RelatedResponseParser.tabIds(next).size)
         // The related page itself not answering is null too: the shelf keeps what it had
         val noPage = mock<InnerTubeClient>()
-        runBlocking { whenever(noPage.next(eq("lYBUbBu4W08"))).thenReturn(next) }
+        runBlocking { whenever(noPage.next(eq("lYBUbBu4W08"), anyOrNull(), anyOrNull(), anyOrNull())).thenReturn(next) }
         assertNull(YTMusicApiClient(noPage).getRelatedSongs("lYBUbBu4W08"))
+    }
+
+    @Test
+    fun `upNextRadio parses playlistPanelRenderer tracks and nextRadioContinuationData`() = runTest {
+        val json = Json.parseToJsonElement(
+            """
+            {
+              "contents": {
+                "singleColumnMusicWatchNextResultsRenderer": {
+                  "tabbedRenderer": {
+                    "watchNextTabbedResultsRenderer": {
+                      "tabs": [
+                        {
+                          "tabRenderer": {
+                            "title": "Up next",
+                            "content": {
+                              "musicQueueRenderer": {
+                                "content": {
+                                  "playlistPanelRenderer": {
+                                    "contents": [
+                                      {
+                                        "playlistPanelVideoRenderer": {
+                                          "videoId": "vidA",
+                                          "title": { "runs": [{ "text": "Song A" }] },
+                                          "longBylineText": { "runs": [{ "text": "Artist A" }, { "text": " • " }, { "text": "2020" }] },
+                                          "lengthText": { "runs": [{ "text": "3:45" }] },
+                                          "thumbnail": { "thumbnails": [{ "url": "https://lh3.googleusercontent.com/a=w120-h120", "width": 120 }] }
+                                        }
+                                      },
+                                      {
+                                        "playlistPanelVideoRenderer": {
+                                          "videoId": "vidB",
+                                          "title": { "runs": [{ "text": "Song B" }] },
+                                          "shortBylineText": { "runs": [{ "text": "Artist B" }] },
+                                          "lengthText": { "runs": [{ "text": "4:00" }] }
+                                        }
+                                      }
+                                    ],
+                                    "continuations": [
+                                      { "nextRadioContinuationData": { "continuation": "CONT_TOKEN_1" } }
+                                    ]
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+            """.trimIndent(),
+        ).jsonObject
+
+        val inner = mock<InnerTubeClient>()
+        runBlocking {
+            whenever(inner.next(eq("vidSeed"), eq("RDAMVMvidSeed"), anyOrNull(), eq(null))).thenReturn(json)
+        }
+        val page = YTMusicApiClient(inner).getUpNextRadio("vidSeed")
+        assertEquals(2, page.tracks.size)
+        assertEquals("vidA", page.tracks[0].videoId)
+        assertEquals("Song A", page.tracks[0].title)
+        assertEquals("Artist A", page.tracks[0].artist)
+        assertEquals(225.0, page.tracks[0].durationSeconds, 0.01)
+        assertTrue(page.tracks[0].thumbnailUrl?.contains("googleusercontent.com") == true)
+        assertEquals("Artist B", page.tracks[1].artist)
+        assertEquals("CONT_TOKEN_1", page.continuation)
+    }
+
+    @Test
+    fun `upNextRadio parses continuationContents playlistPanelContinuation and nextContinuationData`() = runTest {
+        val json = Json.parseToJsonElement(
+            """
+            {
+              "continuationContents": {
+                "playlistPanelContinuation": {
+                  "contents": [
+                    {
+                      "playlistPanelVideoRenderer": {
+                        "videoId": "vidC",
+                        "title": { "runs": [{ "text": "Song C" }] },
+                        "longBylineText": { "runs": [{ "text": "Artist C" }] },
+                        "lengthText": { "runs": [{ "text": "2:30" }] }
+                      }
+                    }
+                  ],
+                  "continuations": [
+                    { "nextContinuationData": { "continuation": "CONT_TOKEN_2" } }
+                  ]
+                }
+              }
+            }
+            """.trimIndent(),
+        ).jsonObject
+
+        val page = RelatedResponseParser.upNextRadio(json)
+        assertEquals(1, page.tracks.size)
+        assertEquals("vidC", page.tracks[0].videoId)
+        assertEquals(150.0, page.tracks[0].durationSeconds, 0.01)
+        assertEquals("CONT_TOKEN_2", page.continuation)
     }
 }

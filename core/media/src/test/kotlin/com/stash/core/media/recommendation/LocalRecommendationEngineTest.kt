@@ -131,4 +131,140 @@ class LocalRecommendationEngineTest {
         assertThat(r2Index).isLessThan(rock1Index)
         assertThat(r2Index).isLessThan(rock2Index)
     }
+
+    @Test
+    fun `strict mode rejects unrelated Hindi tracks after Tamil or Beatles seed`() {
+        val beatles = track(1L, "Hey Jude", "The Beatles", "Past Masters", durationMs = 240000L)
+        val tamil = track(2L, "காற்று வெளியிடை", "A.R. Rahman", "Kaatru Veliyidai", durationMs = 240000L)
+        val hindi = track(3L, "Tum Hi Ho", "Arijit Singh", "Aashiqui 2", durationMs = 240000L)
+            .copy(stashLikedAt = 1L, playCount = 20)
+
+        assertThat(engine.findSimilarTracks(beatles, listOf(hindi), strict = true)).isEmpty()
+        assertThat(engine.findSimilarTracks(tamil, listOf(hindi), strict = true)).isEmpty()
+    }
+
+    @Test
+    fun `co-playlist affinity and adjacency rank shared playlist tracks higher`() {
+        val seed = track(1L, "Midnight Drive", "Synth Artist")
+        val coPlaylistCand = track(2L, "Neon Skyline", "Other Band")
+        val adjacentCand = track(3L, "Nightfall", "Third Act")
+        val unrelated = track(4L, "Random Track", "Nobody")
+
+        val context = LocalRecommendationContext(
+            coPlaylistTrackIds = mapOf(
+                coPlaylistCand.id to 1,
+                adjacentCand.id to 1,
+            ),
+            adjacentPlaylistTrackIds = setOf(adjacentCand.id),
+        )
+
+        val recs = engine.findSimilarTracksWithContext(
+            seed = seed,
+            pool = listOf(unrelated, coPlaylistCand, adjacentCand),
+            context = context,
+            strict = true,
+        )
+
+        assertThat(recs).containsExactly(adjacentCand, coPlaylistCand).inOrder()
+    }
+
+    @Test
+    fun `tag cosine similarity ranks tracks with matching tags highest`() {
+        val seed = track(1L, "Nights", "Artist Alpha")
+        val matchingTags = track(2L, "Self Control", "Artist Beta")
+        val partialTags = track(3L, "Drift", "Artist Gamma")
+        val noMatchTags = track(4L, "Unrelated", "Artist Delta")
+
+        val context = LocalRecommendationContext(
+            seedTags = mapOf("alternative r&b" to 1.0f, "neo-soul" to 0.8f, "chill" to 0.5f),
+            candidateTags = mapOf(
+                matchingTags.id to mapOf("alternative r&b" to 1.0f, "neo-soul" to 0.8f, "chill" to 0.5f),
+                partialTags.id to mapOf("chill" to 0.6f, "electronic" to 0.9f),
+                noMatchTags.id to mapOf("metal" to 1.0f),
+            ),
+        )
+
+        val recs = engine.findSimilarTracksWithContext(
+            seed = seed,
+            pool = listOf(noMatchTags, partialTags, matchingTags),
+            context = context,
+            strict = true,
+        )
+
+        assertThat(recs).containsExactly(matchingTags, partialTags).inOrder()
+    }
+
+    @Test
+    fun `heavy skip-rate penalty demotes frequently skipped tracks`() {
+        val seed = track(1L, "Anchor Song", "Same Artist", "Album X")
+        val heavilySkipped = track(2L, "Skipped Song", "Same Artist", "Album X")
+        val wellLiked = track(3L, "Kept Song", "Same Artist", "Album Y")
+
+        val context = LocalRecommendationContext(
+            skipRates = mapOf(
+                heavilySkipped.id to 0.75f,
+                wellLiked.id to 0.1f,
+            ),
+            completionRates = mapOf(
+                wellLiked.id to 0.9f,
+            ),
+        )
+
+        val recs = engine.findSimilarTracksWithContext(
+            seed = seed,
+            pool = listOf(heavilySkipped, wellLiked),
+            context = context,
+            strict = true,
+        )
+
+        assertThat(recs.first()).isEqualTo(wellLiked)
+    }
+
+    @Test
+    fun `artist diversity prevents top 5 from being all the same artist`() {
+        val seed = track(1L, "Seed Track", "Artist A", "Album 1")
+        val sameArtistTracks = (2L..6L).map { id ->
+            track(id, "Artist A Song $id", "Artist A", "Album 1")
+        }
+        val otherArtists = listOf(
+            track(7L, "Collab Vibe 1", "Artist B"),
+            track(8L, "Collab Vibe 2", "Artist C"),
+            track(9L, "Collab Vibe 3", "Artist D"),
+        )
+        val context = LocalRecommendationContext(
+            coPlaylistTrackIds = mapOf(7L to 1, 8L to 1, 9L to 1),
+        )
+
+        val recs = engine.findSimilarTracksWithContext(
+            seed = seed,
+            pool = sameArtistTracks + otherArtists,
+            context = context,
+            limit = 5,
+            strict = true,
+        )
+
+        assertThat(recs).hasSize(5)
+        val distinctArtists = recs.map { it.artist }.toSet()
+        assertThat(distinctArtists.size).isAtLeast(3)
+        assertThat(recs.count { it.artist == "Artist A" }).isAtMost(2)
+    }
+
+    @Test
+    fun `deduplicates live slowed reverb and remix variants of seed or picked tracks`() {
+        val seed = track(1L, "Starboy", "The Weeknd")
+        val slowedSeed = track(2L, "Starboy (Slowed + Reverb)", "The Weeknd")
+        val liveSeed = track(3L, "Starboy - Live", "The Weeknd")
+        val otherTrack = track(4L, "Blinding Lights", "The Weeknd")
+        val remixOther = track(5L, "Blinding Lights [Remix]", "The Weeknd")
+
+        val recs = engine.findSimilarTracksWithContext(
+            seed = seed,
+            pool = listOf(slowedSeed, liveSeed, otherTrack, remixOther),
+            context = LocalRecommendationContext(),
+            limit = 5,
+            strict = true,
+        )
+
+        assertThat(recs).containsExactly(otherTrack)
+    }
 }
