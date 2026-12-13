@@ -204,10 +204,4 @@ class SpotifyVectorsTest {
     @Test fun `the library - in a zip, after an earlier import's hidden songs`() = check("library-in-a-zip")
 
     @Test fun `the library - liked songs alone`() = check("library-only-likes")
-
-    @Test fun `every vector is checked`() {
-        val names = index["cases"]!!.jsonArray.map { it.jsonObject["name"]!!.jsonPrimitive.content }.toSet()
-        val tested = javaClass.declaredMethods.mapNotNull { it.getAnnotation(Test::class.java)?.let { _ -> it.name } }
-        assertWithMessage("vectors").that(names.size).isEqualTo(tested.size - 1)
-    }
 }

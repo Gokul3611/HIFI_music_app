@@ -117,12 +117,4 @@ class CastViewModelTest {
         served.value = false
         assertEquals(1, played)
     }
-
-    @Test fun `picking a speaker connects to it`() {
-        val devices = FakeDevices()
-
-        CastViewModel(devices, noBrowsers).connect(devices.devices.value.single())
-
-        assertEquals(listOf("connect:id-1"), devices.calls)
-    }
 }

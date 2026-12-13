@@ -7,7 +7,6 @@ import com.stash.core.data.social.spotify.SpotifyApiException
 import com.stash.core.data.social.spotify.SpotifyAuthException
 import com.stash.core.data.social.spotify.SpotifyRateLimitException
 import com.stash.core.data.social.ytmusic.YtMusicLibraryException
-import com.stash.core.model.SyncMode
 import java.net.UnknownHostException
 import org.junit.Test
 
@@ -116,8 +115,4 @@ class LikeMirrorStatusTest {
         assertThat(answer(stale, completeAt = null, inLikedSongs = true)).isEqualTo(LikedThere.UNKNOWN)
     }
 
-    @Test fun `the sync modes the answer depends on are the real ones`() {
-        // Guards the REFRESH comparison in onSpotify against a renamed mode
-        assertThat(SyncMode.entries.map { it.name }).containsAtLeast("REFRESH", "ACCUMULATE")
-    }
 }

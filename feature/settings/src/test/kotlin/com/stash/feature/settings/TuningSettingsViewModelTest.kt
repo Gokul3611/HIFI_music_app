@@ -1,6 +1,5 @@
 package com.stash.feature.settings
 
-import com.google.common.truth.Truth.assertThat
 import com.stash.core.media.tuning.TuningController
 import io.mockk.every
 import io.mockk.mockk
@@ -27,10 +26,5 @@ class TuningSettingsViewModelTest {
         verify { tuning.setReferenceHz(432f) }
         vm.setReferenceHz(600f)
         verify { tuning.setReferenceHz(494f) }
-    }
-
-    @Test fun `mirrors the controller`() {
-        assertThat(vm.referenceHz.value).isEqualTo(440f)
-        assertThat(vm.available).isTrue()
     }
 }

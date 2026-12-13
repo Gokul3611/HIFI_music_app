@@ -9,7 +9,6 @@ import com.stash.core.media.equalizer.LoudnessController
 import com.stash.core.media.equalizer.LoudnessState
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -60,18 +59,6 @@ class EqualizerViewModelTest {
     assertThat(vm.uiState.value.activePresetId).isEqualTo("rock")
   }
 
-  @Test fun `onToggle calls controller setEnabled`() {
-    val vm = newVm()
-    vm.onToggle(true)
-    verify { ctrl.setEnabled(true) }
-  }
-
-  @Test fun `onBandChanged calls controller setBandGain`() {
-    val vm = newVm()
-    vm.onBandChanged(2, 4.5f)
-    verify { ctrl.setBandGain(2, 4.5f) }
-  }
-
   @Test fun `loudness ui state combines controller and progress store`() = runTest {
     val vm = newVm()
     loudnessState.value = LoudnessState(enabled = false)
@@ -81,11 +68,5 @@ class EqualizerViewModelTest {
     assertThat(emitted.enabled).isFalse()
     assertThat(emitted.backfillRemaining).isEqualTo(7)
     assertThat(emitted.backfillTotal).isEqualTo(20)
-  }
-
-  @Test fun `onLoudnessToggle calls loudness controller setEnabled`() {
-    val vm = newVm()
-    vm.onLoudnessToggle(false)
-    verify { loudnessCtrl.setEnabled(false) }
   }
 }

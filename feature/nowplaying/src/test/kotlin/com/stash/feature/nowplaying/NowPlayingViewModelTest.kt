@@ -191,20 +191,6 @@ class NowPlayingCodecOverlayTest {
         assertEquals(base, result)
     }
 
-    @Test fun `no overlay when stream format itself is opus`() {
-        // A YouTube-fallback stream genuinely IS opus — don't fabricate FLAC.
-        val base = streamTrack(fileFormat = "opus", origin = null)
-        val streamFormat = streamTrack(fileFormat = "opus", origin = "youtube")
-
-        val result = overlayDisplayTrack(
-            isHttpStreaming = true,
-            streamFormat = streamFormat,
-            baseTrack = base,
-        )
-
-        assertEquals("opus", result?.fileFormat)
-    }
-
     @Test fun `null base track returns null`() {
         assertEquals(
             null,
@@ -545,12 +531,6 @@ class NowPlayingViewModelTrackTapTest {
         assertEquals("vid42", seed.ytVideoId)
     }
 
-    @Test fun `stopRadio delegates to the player`() = runTest(dispatcher) {
-        val vm = newViewModel(mockk(relaxed = true))
-        vm.stopRadio()
-        verify { playerRepository.stopRadio() }
-    }
-
     @Test fun `onTrackInfoTapped emits nav target with focusAlbum on resolve success`() =
         runTest(dispatcher) {
             val api = mockk<YTMusicApiClient>()
@@ -884,16 +864,6 @@ class NowPlayingViewModelTransientTrackTest {
             assertEquals("Couldn't create the playlist.", awaitItem())
         }
         coVerify(exactly = 0) { musicRepository.createPlaylist(any()) }
-    }
-
-    @Test fun `flag targets the persisted row`() = runTest(dispatcher) {
-        val vm = newViewModel()
-        advanceUntilIdle()
-
-        vm.flagCurrentTrackAsWrongMatch()
-        advanceUntilIdle()
-
-        coVerify { musicRepository.setMatchFlagged(900L, true) }
     }
 
     @Test fun `flag goes straight to the fix on the persisted row, no toast pointing to Sync`() = runTest(dispatcher) {

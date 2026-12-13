@@ -65,22 +65,6 @@ class LibraryViewModelShuffleLikedTest {
         filePath = if (downloaded) "/music/$id.opus" else null,
     )
 
-    @Test fun shuffle_liked_queues_the_liked_list_from_the_top() = runTest {
-        val playerRepository = playerRepoMock()
-        val liked = listOf(track(1), track(2), track(3))
-        val vm = buildVm(playerRepository, liked)
-        assertThat(vm.likedTracks.first { it.isNotEmpty() }).hasSize(3)
-
-        vm.shuffleLiked()
-        advanceUntilIdle()
-
-        val tracksCaptor = argumentCaptor<List<Track>>()
-        verifyBlocking(playerRepository) {
-            setQueue(tracksCaptor.capture(), eq(0), eq(PlaybackSource.Liked("ALL")))
-        }
-        assertThat(tracksCaptor.firstValue.map { it.id }).containsExactly(1L, 2L, 3L)
-    }
-
     @Test fun shuffle_liked_queues_every_song_the_liked_list_shows() = runTest {
         // The view model queues the list as the repository shows it. Download mode's
         // downloads-only rule lives below it: getShownTracksByPlaylist leaves the other

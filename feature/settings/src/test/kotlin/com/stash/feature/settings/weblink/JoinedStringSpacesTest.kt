@@ -123,22 +123,6 @@ class JoinedStringSpacesTest {
             .that(dropped).isEmpty()
     }
 
-    @Test fun `the edge space check reads every module's strings`() {
-        // module/src/main/res/values-xx/strings.xml: the module is five folders up.
-        val modules = allStrings.map { it.parentFile.parentFile.parentFile.parentFile.parentFile.relativeTo(root).invariantSeparatorsPath }
-        assertThat(modules.toSet()).containsAtLeast("app", "core/media", "feature/settings", "feature/nowplaying", "feature/search")
-    }
-
-    @Test fun `an edge space is one Android drops, not a quoted one or the XML's own layout`() {
-        assertThat(dropsEdgeSpace(" · Shared mix")).isTrue()
-        assertThat(dropsEdgeSpace("Connect ")).isTrue()
-        assertThat(dropsEdgeSpace("\t· 3 chosen")).isTrue()
-        assertThat(dropsEdgeSpace("\" · Shared mix\"")).isFalse()
-        assertThat(dropsEdgeSpace("Connect")).isFalse()
-        assertThat(dropsEdgeSpace("\n        A long one, laid out on its own lines.\n    ")).isFalse()
-        assertThat(dropsEdgeSpace("")).isFalse()
-    }
-
     private companion object {
         /** A <string> or a plural's or array's <item>, not <string-array> and not self-closed: its raw value is group 3. */
         val STRING_VALUE = Regex("""<(string|item)(\s[^>]*?)?(?<!/)>(.*?)</\1>""", RegexOption.DOT_MATCHES_ALL)

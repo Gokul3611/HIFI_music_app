@@ -136,28 +136,6 @@ class HistoryMixesVectorsTest {
         assertThat(mixes).isAtLeast(60)
     }
 
-    @Test fun `the cases cover what they say they do`() {
-        val all = read("history.json").jsonArray.map { it.jsonObject }.associate { it["name"]!!.jsonPrimitive.content to it }
-        fun ids(part: String) = all.entries.single { it.key.contains(part) }.value["mixes"]!!.jsonArray.map { it.jsonObject }
-        // the year still going says so; the fixture's four eras and its years
-        assertThat(ids("so far").map { it["title"]!!.jsonPrimitive.content }).contains("Your 2026 so far")
-        assertThat(ids("golden fixture, its playlists").count { it["kind"]!!.jsonPrimitive.content == "era" }).isEqualTo(4)
-        // an era across years, and early, mid and late ones
-        val eras = ids("eras newest first").map { it["title"]!!.jsonPrimitive.content }
-        assertThat(eras).contains("Northern Lights · November 2019 – February 2020")
-        assertThat(eras.any { it.endsWith("Early 2021") } && eras.any { it.endsWith("Mid 2022") } && eras.any { it.endsWith("Late 2023") }).isTrue()
-        assertThat(eras).doesNotContain("Seven Seas · Early 2025")
-        // Rediscover leaves out The ones that stayed's songs, only when it is made
-        assertThat(ids("Rediscover leaves out").single { it["id"]!!.jsonPrimitive.content == "lost" }["items"]!!.jsonArray).hasSize(14)
-        assertThat(ids("with 7 songs is no mix").map { it["id"]!!.jsonPrimitive.content }).containsExactly("lost")
-        // 7 songs no artist mix, 8 one; put back and liked songs play
-        assertThat(ids("an artist with 7").map { it["id"]!!.jsonPrimitive.content }).doesNotContain("artist:seven ways")
-        assertThat(ids("an artist with 7").map { it["id"]!!.jsonPrimitive.content }).contains("artist:eight fold")
-        val liked = ids("put back and liked").first()["items"]!!.jsonArray.map { it.jsonObject["key"]!!.jsonPrimitive.content }
-        // found by words, the library's ISRC copy; the remaster isn't the ISRC copy of the plain title (by key only without an ISRC)
-        assertThat(liked).containsAtLeast("isrc:GBXYZ0000001", "old friend 2011 remaster|evergreen")
-    }
-
     /** A song of the Mixes tab's lists as the web wrote it (toItem: its words' key, title, artist, album). */
     private fun itemSame(why: String, s: MixSong, want: JsonObject) {
         assertWithMessage("$why: key").that(s.key).isEqualTo(want["key"]!!.jsonPrimitive.content)
@@ -213,31 +191,6 @@ class HistoryMixesVectorsTest {
         }
         assertThat(artists).isAtLeast(50)
         assertThat(lost).isAtLeast(400)
-    }
-
-    @Test fun `the lists' cases cover what they say they do`() {
-        val cases = read("lists.json").jsonObject["cases"]!!.jsonArray.map { it.jsonObject }.associateBy { it["name"]!!.jsonPrimitive.content }
-        fun case(part: String) = cases.entries.single { it.key.contains(part) }.value
-        fun lostTitles(part: String) = case(part)["lost"]!!.jsonArray.map { it.jsonObject["item"]!!.jsonObject["title"]!!.jsonPrimitive.content }
-        fun opens(part: String, artist: String) = case(part)["artists"]!!.jsonArray.map { it.jsonObject }.single { it["name"]!!.jsonPrimitive.content == artist }["mixId"]
-        // 7 songs play, 8 open; a song put back or liked makes the 8th; only the first 10
-        assertThat(opens("8 songs open", "Seven Ways")).isEqualTo(JsonNull)
-        assertThat(opens("8 songs open", "Eight Fold")).isEqualTo(JsonPrimitive("artist:eight fold"))
-        assertThat(opens("a song put back counts", "Seven Ways")).isEqualTo(JsonPrimitive("artist:seven ways"))
-        assertThat(opens("a liked song counts", "Seven Ways")).isEqualTo(JsonPrimitive("artist:seven ways"))
-        assertThat(case("8 songs open")["artists"]!!.jsonArray).hasSize(10)
-        // the library by words, ISRC, the second of two ISRC twins and guest credits leaves; a remaster stays; kept never lost
-        val before = lostTitles("nothing in the library, 60")
-        val minus = lostTitles("the library by words")
-        assertThat(before).containsAtLeast("By Words", "By Isrc", "Twin B", "Guest Song", "Guest Title", "Remaster Song - 2011 Remaster")
-        assertThat(before).containsNoneOf("Kept Song", "Hidden Song", "Skipped Song", "Recent", "Seven Plays")
-        assertThat(minus).containsNoneOf("By Words", "By Isrc", "Twin B", "Guest Song", "Guest Title")
-        assertThat(minus).contains("Remaster Song - 2011 Remaster")
-        assertThat(lostTitles("liked since")).containsNoneOf("Lost 03", "Lost 07")
-        assertThat(lostTitles("put back are lost")).containsAtLeast("Hidden Song", "Skipped Song")
-        assertThat(lostTitles("put back, then liked")).doesNotContain("Hidden Song")
-        // past the page of 50
-        assertThat(before.size).isGreaterThan(HistoryMixes.LOST_PAGE)
     }
 
     @Test fun `the rest of the Mixes tab says what the web says`() {

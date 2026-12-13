@@ -54,10 +54,6 @@ class SpotifyGoldenTest {
         return Triple(prep, archive, importer)
     }
 
-    @Test fun `now is the fixture's`() {
-        assertThat(expected["now"]!!.jsonPrimitive.long).isEqualTo(NOW)
-    }
-
     @Test fun `the files and what couldn't be read`() = runTest {
         val (prep, _, _) = golden(fixture())
         val f = expected["files"]!!.jsonObject

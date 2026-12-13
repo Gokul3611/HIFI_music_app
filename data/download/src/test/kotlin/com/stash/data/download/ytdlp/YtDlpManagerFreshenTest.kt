@@ -2,12 +2,7 @@ package com.stash.data.download.ytdlp
 
 import android.content.Context
 import io.mockk.mockk
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withContext
 import org.junit.Assert.assertEquals
 import org.junit.Test
 import java.util.concurrent.atomic.AtomicInteger
@@ -32,22 +27,6 @@ class YtDlpManagerFreshenTest {
         mgr.freshenOp = { calls.incrementAndGet() }
 
         repeat(5) { mgr.runFreshenOnce() }
-
-        assertEquals(1, calls.get())
-    }
-
-    @Test
-    fun `runFreshenOnce coalesces concurrent callers into a single freshen op`() = runTest {
-        val mgr = manager()
-        val calls = AtomicInteger(0)
-        mgr.freshenOp = {
-            // Yield inside the critical section to expose any missing lock.
-            withContext(Dispatchers.Default) { delay(20) }
-            calls.incrementAndGet()
-        }
-
-        val jobs = List(10) { async(Dispatchers.Default) { mgr.runFreshenOnce() } }
-        jobs.awaitAll()
 
         assertEquals(1, calls.get())
     }

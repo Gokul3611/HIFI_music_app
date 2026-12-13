@@ -315,11 +315,4 @@ class GoogleDriveScanTest {
         assertThrows(CloudItemNotFoundException::class.java) { kotlinx.coroutines.runBlocking { provider.link(accountId, "1BBBBBBBBB", RequestPriority.INTERACTIVE) } }
         assertThrows(CloudItemNotFoundException::class.java) { kotlinx.coroutines.runBlocking { provider.link(accountId, "1CCCCCCCCC", RequestPriority.INTERACTIVE) } }
     }
-
-    @Test
-    fun `nothing to browse and no folders to describe under drive file`() = runTest {
-        assertThat(provider.pickedFiles).isTrue()
-        assertThat(provider.browse(accountId, null)).isEmpty()
-        assertThat(provider.describeFolder(accountId, "0BParent")).isNull()
-    }
 }

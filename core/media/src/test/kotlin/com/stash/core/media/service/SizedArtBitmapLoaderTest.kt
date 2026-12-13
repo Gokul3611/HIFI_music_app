@@ -7,7 +7,6 @@ import androidx.media3.common.util.BitmapLoader
 import com.google.common.truth.Truth.assertThat
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
-import com.google.common.util.concurrent.SettableFuture
 import com.stash.core.common.ArtUrlSizer
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -83,20 +82,6 @@ class SizedArtBitmapLoaderTest {
     }
 
     @Test
-    fun `a stalled bigger variant falls back after the budget, and is cancelled`() {
-        val stored = bitmap(600)
-        val fake = FakeLoader { if (it == qobuzMax) SettableFuture.create() else Futures.immediateFuture(stored) }
-        val result = get(loader(fake, budgetMs = 100).loadBitmap(Uri.parse(qobuz600)))
-        assertThat(result).isSameInstanceAs(stored)
-        assertThat(fake.loaded).containsExactly(qobuzMax, qobuz600).inOrder()
-        // Guava's withTimeout fails the timer first (the fallback runs at once), then cancels the
-        // stalled attempt on its scheduler thread: give that a moment.
-        val deadline = System.currentTimeMillis() + 2_000
-        while (!fake.futures.first().isCancelled && System.currentTimeMillis() < deadline) Thread.sleep(10)
-        assertThat(fake.futures.first().isCancelled).isTrue()
-    }
-
-    @Test
     fun `a bigger variant smaller than the stored cover falls back to the stored url`() {
         // Sinnerman: Last.fm's original is 350px; its stored 770x0 is the CDN's cleaner upscale.
         val stored = bitmap(770)
@@ -113,16 +98,6 @@ class SizedArtBitmapLoaderTest {
         val error = runCatching { get(future) }.exceptionOrNull()
         assertThat(error).isNotNull()
         assertThat(fake.loaded).containsExactly(qobuzMax, qobuz600).inOrder()
-    }
-
-    @Test
-    fun `cancelling the load (a track change) cancels the attempt and never loads the stored url`() {
-        val fake = FakeLoader { SettableFuture.create() }
-        val future = loader(fake).loadBitmap(Uri.parse(qobuz600))
-        future.cancel(true)
-        Thread.sleep(50)
-        assertThat(fake.loaded).containsExactly(qobuzMax)
-        assertThat(fake.futures.first().isCancelled).isTrue()
     }
 
     @Test

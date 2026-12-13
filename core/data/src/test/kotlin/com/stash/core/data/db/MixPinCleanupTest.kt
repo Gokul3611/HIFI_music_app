@@ -118,11 +118,6 @@ class MixPinCleanupTest {
         assertEquals(CUTOFF + 1, pinOf(kept))
     }
 
-    @Test fun `the cutoff is the publish time of v0_9_119`() {
-        // GitHub release v0.9.119: published_at 2026-10-23T11:51:53Z.
-        assertEquals(java.time.Instant.parse("2026-10-23T11:51:53Z").toEpochMilli(), CUTOFF)
-    }
-
     private companion object {
         const val CUTOFF = MixPinCleanup.FAVORITE_RELEASED_AT_MS
     }

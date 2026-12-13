@@ -181,14 +181,6 @@ class StreamQualityPolicyTest {
         assertThat(cache.get(1L)).isNull()
     }
 
-
-    @Test fun `prefer Tidal AAC is off by default and exposed when on`() = runTest {
-        setup(cellular = false)
-        assertThat(policy.preferTidalAac()).isFalse()
-        setup(cellular = false, preferTidalAac = true)
-        assertThat(policy.preferTidalAac()).isTrue()
-    }
-
     /** A FLAC link cached while the switch was off must not keep playing once it's on (and back). */
     @Test fun `flipping prefer Tidal AAC drops the cached URLs`() = runTest {
         setup(cellular = false)

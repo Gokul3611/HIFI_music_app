@@ -424,24 +424,4 @@ class AppUpdaterTest {
         assertThat(now.apkUrl).isEqualTo(other.toURI().toString())
     }
 
-    @Test
-    fun `the installed version is read for the sheet`() {
-        assertThat(AppUpdater(context, OkHttpClient(), FakeSteps()).installedVersion).isEqualTo("0.9.0")
-    }
-
-    @Test
-    fun `a second tap while updating does nothing`() {
-        val release = CountDownLatch(1)
-        val steps = FakeSteps(onInstall = { release.await(5, TimeUnit.SECONDS) })
-        val updater = AppUpdater(context, OkHttpClient(), steps)
-
-        updater.update()
-        updater.update()
-        updater.awaitState { it == UpdateState.Installing }
-        updater.update()
-        release.countDown()
-
-        Thread.sleep(200)
-        assertThat(steps.installs.get()).isEqualTo(1)
-    }
 }

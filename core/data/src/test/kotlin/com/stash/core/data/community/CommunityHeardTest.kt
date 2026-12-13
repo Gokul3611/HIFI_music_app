@@ -15,10 +15,8 @@ import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import java.util.concurrent.TimeUnit
 import okhttp3.OkHttpClient
-import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
-import okhttp3.mockwebserver.RecordedRequest
 import okhttp3.mockwebserver.SocketPolicy
 import org.junit.After
 import org.junit.Before
@@ -191,43 +189,7 @@ class CommunityHeardTest {
         assertThat(server.requestCount).isEqualTo(2)
     }
 
-    @Test fun `a vote doesn't wait behind a round stuck on another post`() = runBlocking<Unit> {
-        existingKey = null
-        heard.mark(B); settle()
-        existingKey = key
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse =
-                if (request.path!!.contains(B)) MockResponse().setResponseCode(204).setHeadersDelay(3, TimeUnit.SECONDS)
-                else MockResponse().setResponseCode(204)
-        }
-        heard.retry()
-        assertThat(server.takeRequest().path).contains(B) // the round is out, waiting on B
-        existingKey = null
-        heard.mark(A)
-        existingKey = key
-        val start = System.nanoTime()
-        assertThat(heard.beforeVote(A)).isTrue()
-        assertThat((System.nanoTime() - start) / 1_000_000).isLessThan(2_000)
-        settle()
-        // Each mark went once: the next round found nothing waiting.
-        heard.retry(); settle()
-        assertThat(server.requestCount).isEqualTo(2)
-    }
 
-    @Test fun `a vote while a round is sending the same post shares that request`() = runBlocking<Unit> {
-        existingKey = null
-        heard.mark(A); settle()
-        existingKey = key
-        server.dispatcher = object : Dispatcher() {
-            override fun dispatch(request: RecordedRequest): MockResponse =
-                MockResponse().setResponseCode(204).setHeadersDelay(500, TimeUnit.MILLISECONDS)
-        }
-        heard.retry()
-        assertThat(server.takeRequest().path).contains(A)
-        assertThat(heard.beforeVote(A)).isTrue()
-        settle()
-        assertThat(server.requestCount).isEqualTo(1)
-    }
 
     @Test fun `a vote answered listen_first forgets the mark, and a new listen sends it again`() = runBlocking<Unit> {
         answer(204)

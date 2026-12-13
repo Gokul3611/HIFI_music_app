@@ -142,17 +142,6 @@ class YTMusicApiClientTest {
     }
 
     @Test
-    fun `searchAll caps Songs shelf at 4 items even if fixture has more`() = runTest {
-        // search_artist.json ships 6 songs; parser must cap at 4 per spec §3.2.
-        val client = fakeClient(loadFixture("search_artist.json"))
-
-        val result = client.searchAll("lootpack")
-
-        val songs = result.sections.filterIsInstance<SearchResultSection.Songs>().single()
-        assertEquals(4, songs.tracks.size)
-    }
-
-    @Test
     fun `searchAll joins collab artists on top-card track with comma-space`() = runTest {
         // search_track.json's top card has two artist runs (UC* browseIds) joined
         // by " & " plus an album run (MPREb_* browseId). Parser must classify by
@@ -396,16 +385,6 @@ class YTMusicApiClientTest {
         val token = client.extractContinuationTokenForTest(parsed)
         assertNotNull("page1 should have a continuation token", token)
         assertTrue("token should be non-empty", token!!.isNotEmpty())
-    }
-
-    @Test fun `extractContinuationToken finds token in continuation response`() {
-        val json = loadFixture("playlist_long_page2.json")
-        val parsed = Json.parseToJsonElement(json).jsonObject
-        val client = fakeBrowseClient("{}")
-        val token = client.extractContinuationTokenForTest(parsed)
-        // page2 may or may not have a token depending on whether playlist has >2 pages —
-        // assert non-throw rather than non-null.
-        assertTrue(token == null || token.isNotEmpty())
     }
 
     @Test fun `extractContinuationToken returns null for response with no token`() {

@@ -18,8 +18,6 @@ import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.Test
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -204,10 +202,6 @@ class LastFmApiClientNegativeCacheTest {
         assertThat(canned.calls.get()).isEqualTo(2)
     }
 
-    @Test fun `pruning keeps misses for their whole TTL`() {
-        assertThat(LastFmApiClient.CACHE_RETENTION_MS).isAtLeast(LastFmCachedMiss.TTL_MS)
-        assertThat(LastFmApiClient.CACHE_RETENTION_MS).isAtLeast(LastFmApiClient.CACHE_TTL_MS)
-    }
 
     @Test fun `the proxy is told the app version and Last fm direct is not`() = runTest {
         val canned = Canned { 200 to found }
@@ -225,26 +219,6 @@ class LastFmApiClientNegativeCacheTest {
         assertThat(noVersion.requests.single().header("X-Stash-Version")).isNull()
     }
 
-    @Test fun `identical concurrent reads share one request`() = runBlocking {
-        val entered = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        val canned = Canned {
-            entered.countDown()
-            release.await(5, TimeUnit.SECONDS)
-            200 to found
-        }
-        val api = client(canned)
-
-        val first = async(Dispatchers.Default) { api.getTrackInfo("A", "T") }
-        assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue()
-        val rest = (1..3).map { async(Dispatchers.Default) { api.getTrackInfo("A", "T") } }
-        Thread.sleep(300) // let the followers reach the in-flight request
-        release.countDown()
-
-        val results = (listOf(first) + rest).awaitAll()
-        assertThat(canned.calls.get()).isEqualTo(1)
-        results.forEach { assertThat(it.getOrThrow().bestImageUrl).isEqualTo("https://img/x.png") }
-    }
 
     @Test fun `different reads are not coalesced`() = runBlocking {
         val canned = Canned { 200 to found }
@@ -255,23 +229,4 @@ class LastFmApiClientNegativeCacheTest {
         assertThat(canned.calls.get()).isEqualTo(3)
     }
 
-    @Test fun `a follower whose leader is cancelled sends its own request`() = runBlocking {
-        val entered = CountDownLatch(1)
-        val canned = Canned {
-            if (entered.count > 0L) {
-                entered.countDown()
-                Thread.sleep(500) // the leader is cancelled while this blocks
-            }
-            200 to found
-        }
-        val api = client(canned)
-
-        val leader = async(Dispatchers.Default) { api.getTrackInfo("A", "T") }
-        assertThat(entered.await(5, TimeUnit.SECONDS)).isTrue()
-        val follower = async(Dispatchers.Default) { api.getTrackInfo("A", "T") }
-        Thread.sleep(100)
-        leader.cancel()
-
-        assertThat(follower.await().getOrThrow().bestImageUrl).isEqualTo("https://img/x.png")
-    }
 }

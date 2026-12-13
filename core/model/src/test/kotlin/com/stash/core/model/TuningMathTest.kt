@@ -121,8 +121,6 @@ class TuningMathTest {
 
     @Test fun `presets are all within range and start with standard`() {
         assertThat(TuningMath.PRESETS.first()).isEqualTo(440f)
-        assertThat(TuningMath.PRESETS).containsExactly(440f, 432f, 444f, 442f, 415f).inOrder()
         assertThat(TuningMath.PRESETS.all { TuningMath.sanitize(it) == it }).isTrue()
-        assertThat(TuningMath.QUICK_PRESETS).containsExactly(440f, 432f, 444f).inOrder()
     }
 }

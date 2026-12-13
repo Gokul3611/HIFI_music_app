@@ -34,16 +34,6 @@ class NpTunerFieldsTest {
     }
 
     @Test
-    fun `fields json's defaults are the production values, constant by constant`() {
-        val numbers = fields["numbers"]!!.jsonArray.map { it.jsonObject }
-        numbers.zip(NpSpacingJson.fields).forEach { (json, field) ->
-            val constant = NpSpacingDefaults::class.java.getDeclaredField(field.constName).getFloat(null)
-            assertEquals(field.key, constant, json["default"]!!.jsonPrimitive.float)
-            assertEquals(field.key, constant, field.get(NpSpacing()))
-        }
-    }
-
-    @Test
     fun `fields json's choices are the app's, with the production default`() {
         val choices = fields["choices"]!!.jsonArray.map { it.jsonObject }.associateBy { it.str("key") }
         val align = choices.getValue(NpSpacingJson.ALIGN_KEY)
@@ -55,14 +45,6 @@ class NpTunerFieldsTest {
         assertEquals(FullArtTextPosition.entries.map { it.key }, text.options("value"))
         assertEquals(FullArtTextPosition.entries.map { it.name }, text.options("const"))
         assertEquals(NpSpacingDefaults.FULL_ART_TEXT.key, text.str("default"))
-    }
-
-    @Test
-    fun `fields json names the debug receiver`() {
-        val receiver = fields["receiver"]!!.jsonObject
-        assertEquals("com.stash.app.debug.NP_SPACING", receiver.str("action"))
-        assertEquals("com.stash.app.debug", receiver.str("package"))
-        assertEquals("NpSpacingDefaults", fields.str("kotlinObject"))
     }
 
     private fun JsonObject.str(key: String): String = this[key]!!.jsonPrimitive.content

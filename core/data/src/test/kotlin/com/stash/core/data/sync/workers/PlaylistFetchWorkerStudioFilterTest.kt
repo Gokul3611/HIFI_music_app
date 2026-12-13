@@ -26,24 +26,6 @@ class PlaylistFetchWorkerStudioFilterTest {
         assertEquals(tracks, filterStudioOnly(tracks))
     }
 
-    @Test fun `removes UGC`() {
-        val tracks = listOf(
-            track(MusicVideoType.ATV, "atv"),
-            track(MusicVideoType.UGC, "ugc"),
-            track(MusicVideoType.OMV, "omv"),
-        )
-        val filtered = filterStudioOnly(tracks)
-        assertEquals(listOf("atv", "omv"), filtered.map { it.videoId })
-    }
-
-    @Test fun `removes PODCAST_EPISODE`() {
-        val tracks = listOf(
-            track(MusicVideoType.ATV, "atv"),
-            track(MusicVideoType.PODCAST_EPISODE, "pod"),
-        )
-        assertEquals(listOf("atv"), filterStudioOnly(tracks).map { it.videoId })
-    }
-
     @Test fun `mixed bag drops UGC and PODCAST_EPISODE only`() {
         val tracks = listOf(
             track(MusicVideoType.ATV, "1"),

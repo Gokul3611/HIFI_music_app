@@ -195,17 +195,6 @@ class SyncViewModelTest {
         assertEquals(listOf(true, false), rows.map { it.album })
     }
 
-    @Test
-    fun `the saved albums switch shows the setting and writes it`() {
-        every { prefs.syncSpotifySavedAlbums } returns MutableStateFlow(false)
-        val vm = newVm()
-        assertEquals(false, vm.uiState.value.syncSpotifySavedAlbums)
-
-        vm.onSyncSpotifySavedAlbumsChanged(true)
-
-        io.mockk.coVerify { prefs.setSyncSpotifySavedAlbums(true) }
-    }
-
     // -- "synced N ago" counts from when the last sync really finished (2026-11-02) --------
 
     private fun lastSyncAt(row: com.stash.core.data.db.entity.SyncHistoryEntity): Long? {

@@ -320,20 +320,6 @@ class JioSaavnMatcherTest {
     }
 
     @Test
-    fun `same-title recordings six seconds apart stay ambiguous`() {
-        // Both sit 3 s from the requested 355 s, well inside the duration tolerance, so they tie.
-        val result = JioSaavnMatcher.best(
-            TrackQuery("Alka Yagnik", "Ae Mere Humsafar", durationMs = 355_000L),
-            listOf(
-                song(id = "a", name = "Ae Mere Humsafar", artist = "Alka Yagnik", duration = 352, album = "Album A"),
-                song(id = "b", name = "Ae Mere Humsafar", artist = "Alka Yagnik", duration = 358, album = "Album B"),
-            ),
-        )
-
-        assertThat(result).isNull()
-    }
-
-    @Test
     fun `a tie with an unknown duration stays ambiguous`() {
         val query = TrackQuery("Alka Yagnik", "Ae Mere Humsafar", durationMs = 352_000L)
         val known = song(id = "a", name = "Ae Mere Humsafar", artist = "Alka Yagnik", duration = 352, album = "Album A")

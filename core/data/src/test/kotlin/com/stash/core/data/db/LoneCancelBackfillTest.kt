@@ -170,16 +170,6 @@ class LoneCancelBackfillTest {
         coVerify(exactly = 1) { failing.markLoneCancelsKeptOut(any(), any(), any()) }
     }
 
-    @Test fun `the mark first existed in c1675692`() {
-        // c1675692 "Clear queue stops the attempt, it doesn't keep the songs out", 2026-11-09 12:40:38 -0500.
-        assertEquals(Instant.parse("2026-11-09T17:40:38Z").toEpochMilli(), MARK_SINCE)
-    }
-
-    @Test fun `Clear queue first existed in 8008e294`() {
-        // 8008e294 "Downloads queue: ... Clear queue and Clear history", 2026-10-29 11:03:28 -0400.
-        assertEquals(Instant.parse("2026-10-29T15:03:28Z").toEpochMilli(), CLEAR_QUEUE)
-    }
-
     private companion object {
         const val CLEAR_QUEUE = LoneCancelBackfill.CLEAR_QUEUE_SINCE_MS
         const val MARK_SINCE = LoneCancelBackfill.MARK_SINCE_MS

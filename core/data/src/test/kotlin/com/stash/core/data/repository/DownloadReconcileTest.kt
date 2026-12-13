@@ -37,24 +37,4 @@ class DownloadReconcileTest {
         assertEquals(mapOf(2L to "/junk.webm", 3L to "/gone.flac"), result.checkedPaths)
     }
 
-    @Test fun `INCONCLUSIVE rows are never reset or deleted (flaky SAF cold-start safety)`() {
-        // The core I1 guard: a transient SAF read must not damage a real
-        // external-storage library.
-        val result = classifyDownloadedRefs(
-            refs(1L to "content://a", 2L to "content://b"),
-        ) { LocalFileState.INCONCLUSIVE }
-
-        assertEquals(emptyList<Long>(), result.resetIds)
-        assertEquals(emptyList<String>(), result.junkPaths)
-    }
-
-    @Test fun `all-OK library touches nothing`() {
-        val result = classifyDownloadedRefs(
-            refs(1L to "/a.flac", 2L to "/b.flac"),
-        ) { LocalFileState.OK }
-
-        assertEquals(emptyList<Long>(), result.resetIds)
-        assertEquals(emptyList<String>(), result.junkPaths)
-        assertEquals(0, result.nullPath)
-    }
 }

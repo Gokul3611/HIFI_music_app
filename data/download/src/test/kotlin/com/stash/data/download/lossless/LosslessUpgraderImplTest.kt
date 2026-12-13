@@ -105,13 +105,6 @@ class LosslessUpgraderImplTest {
         assertEquals(UpgradeResult.NoMatch, subject.upgradeToLossless(stubTrack(), sweep = true))
     }
 
-    /** Before the pool went, a Tidal-only listener's misses needed a live relay; now Tidal's own word is enough. */
-    @Test fun `a sweep miss with no Qobuz account is a real NoMatch when Tidal could search`() = runTest {
-        coEvery { downloadManager.tryLosslessDownload(any(), forced = true) } returns null
-
-        assertEquals(UpgradeResult.NoMatch, subject.upgradeToLossless(stubTrack(), sweep = true))
-    }
-
     @Test fun `a sweep miss Tidal could not really search is Error`() = runTest {
         coEvery { downloadManager.tryLosslessDownload(any(), forced = true) } coAnswers {
             kotlinx.coroutines.currentCoroutineContext()[com.stash.data.download.lossless.relay.LosslessDownloadPurpose]

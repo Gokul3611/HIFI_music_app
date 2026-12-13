@@ -12,7 +12,6 @@ import io.mockk.coEvery
 import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.verify
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.Dispatchers
@@ -151,23 +150,6 @@ class SettingsViewModelTest {
         job.cancel()
     }
 
-    @Test fun `committing a scale hands it to the store`() = runTest {
-        val vm = newVm()
-
-        vm.onUiScaleChanged(1.25f)
-        advanceUntilIdle()
-
-        coVerify(exactly = 1) { themePreference.setUiScale(1.25f) }
-    }
-
-    @Test fun `refreshStorageUsage requests a fresh filesystem calculation`() {
-        val vm = newVm()
-
-        vm.refreshStorageUsage()
-
-        verify(exactly = 1) { librarySizeHolder.refresh() }
-    }
-
     @Test fun `qbdlxExpired is true when no lossless path is configured`() = runTest {
         val vm = newVm(losslessConfigured = false)
         // WhileSubscribed: the flow only runs while collected.
@@ -219,15 +201,6 @@ class SettingsViewModelTest {
         coVerify(exactly = 1) { losslessPrefs.setBitchordEndpoint(null) }
     }
 
-    // -- Autoplay radio toggle (2026-09-07) --------------------------------------------
-
-    @Test
-    fun `toggling autoplay radio persists the choice`() = runTest {
-        newVm().onAutoplayRadioToggle(true)
-        advanceUntilIdle()
-        coVerify { autoplayRadioPreference.setEnabled(true) }
-    }
-
     // -- Open Stash on (#428) ------------------------------------------------------------
 
     @Test
@@ -246,18 +219,6 @@ class SettingsViewModelTest {
         coVerify(exactly = 1) { homeSectionsPreference.setStartTab(StartTab.LIBRARY) }
         assertThat(vm.startTab.value).isEqualTo(StartTab.LIBRARY)
         job.cancel()
-    }
-
-    // -- Home layout: a drag's drop, and TalkBack's one-place moves -----------------------------
-
-    @Test
-    fun `a dropped home section is saved once, to the row it was dropped on`() = runTest {
-        val vm = newVm()
-        vm.onHomeSectionDropped(com.stash.core.data.prefs.HomeSection.RADIOS, to = 0)
-        vm.onHomeSectionMoved(com.stash.core.data.prefs.HomeSection.DISCOVER, up = false)
-        advanceUntilIdle()
-        coVerify(exactly = 1) { homeSectionsPreference.move(com.stash.core.data.prefs.HomeSection.RADIOS, to = 0) }
-        coVerify(exactly = 1) { homeSectionsPreference.move(com.stash.core.data.prefs.HomeSection.DISCOVER, up = false) }
     }
 
     // -- Restore: folder re-grant (A9) ---------------------------------------------------

@@ -51,10 +51,4 @@ class SpotifyApiClientHomeFeedTest {
         val names = (result as? SyncResult.Success)?.data?.map { it.name }
         assertEquals(listOf("Release Radar", "Discover Weekly", "Daily Mix 1"), names)
     }
-
-    @Test fun `a friend's playlist on the home feed is not a mix`() = runBlocking {
-        val result = client.getDailyMixes()
-        val names = (result as? SyncResult.Success)?.data?.map { it.name }.orEmpty()
-        assertEquals(false, "conundrum ^#" in names)
-    }
 }

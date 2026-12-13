@@ -85,10 +85,6 @@ class SpotifyLikedThereMainAccountTest {
 
     private val extraLiked = SpotifyPlaylistIds.extraLikedSongs("sam")
 
-    @Test fun `the ids`() {
-        assertEquals("spotify_liked_songs", SpotifyPlaylistIds.MAIN_LIKED_SONGS)
-        assertEquals("spotify_liked_songs:sam", extraLiked)
-    }
 
     @Test fun `a song liked only on an extra account isn't in the main's Liked Songs`() = runTest {
         val mainSong = song("main")

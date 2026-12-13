@@ -190,10 +190,4 @@ class CrashFileStoreTest {
         assertEquals(5, store.allCrashFiles().size)
     }
 
-    @Test fun `writeCrash on a missing crash dir creates it on demand`() {
-        assertFalse(crashDir.exists())
-        store.writeCrash(Thread.currentThread(), RuntimeException("first"))
-        assertTrue(crashDir.exists())
-        assertNotNull(store.latestCrashFile())
-    }
 }

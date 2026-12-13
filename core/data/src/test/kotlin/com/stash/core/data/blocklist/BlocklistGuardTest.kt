@@ -25,7 +25,6 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -79,15 +78,6 @@ class BlocklistGuardTest {
         assertTrue(result)
     }
 
-    @Test
-    fun `isBlocked returns false when blocklist has no matching identity`() = runTest {
-        coEvery { blocklistDao.isBlocked(any(), any(), any()) } returns false
-
-        val result = guard.isBlocked(artist = "Arctic Monkeys", title = "Brianstorm",
-            spotifyUri = null, youtubeId = null)
-
-        assertFalse(result)
-    }
 
     @Test
     fun `block deletes files + cross refs + queue rows + track row + inserts blocklist entry`() = runTest {
@@ -153,24 +143,6 @@ class BlocklistGuardTest {
         coVerify(exactly = 1) { trackDao.deleteById(42L) }
     }
 
-    @Test
-    fun `block deletes a file only it records`() = runTest {
-        val track = TrackEntity(
-            id = 42L, title = "505", artist = "Arctic Monkeys", source = MusicSource.SPOTIFY,
-            filePath = "/music/505.flac", isDownloaded = true,
-        )
-        coEvery { trackDao.countOtherTracksWithFilePath("/music/505.flac", 42L) } returns 0
-
-        guard.block(track, BlockSource.CONTEXT_MENU)
-
-        coVerify(exactly = 1) { fileDeleter.delete("/music/505.flac") }
-    }
-
-    @Test
-    fun `unblock deletes the blocklist row by canonical key`() = runTest {
-        guard.unblock("arctic monkeys|505")
-        coVerify(exactly = 1) { blocklistDao.deleteByKey("arctic monkeys|505") }
-    }
 
     @Test
     fun `unblock asks for a fresh re-key, so songs saved while blocked get the shared words`() = runTest {

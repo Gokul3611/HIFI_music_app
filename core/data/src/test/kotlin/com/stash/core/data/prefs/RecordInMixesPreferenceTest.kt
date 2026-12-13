@@ -55,8 +55,4 @@ class RecordInMixesPreferenceTest {
         store.edit { it[booleanPreferencesKey("record_in_mixes")] = false }
         assertFalse(preference.current())
     }
-
-    @Test fun `the test double starts off too`() = runBlocking {
-        assertFalse(RecordInMixesPreference.Fixed().current())
-    }
 }

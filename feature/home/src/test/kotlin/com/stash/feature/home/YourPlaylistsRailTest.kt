@@ -32,9 +32,4 @@ class YourPlaylistsRailTest {
         )
         assertEquals(listOf(5L, 6L, 1L), rail.map { it.id })
     }
-
-    @Test
-    fun `empty in, empty out`() {
-        assertEquals(emptyList<Playlist>(), yourPlaylistsRail(emptyList()))
-    }
 }

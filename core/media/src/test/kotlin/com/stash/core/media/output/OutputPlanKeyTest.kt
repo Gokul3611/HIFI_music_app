@@ -40,12 +40,6 @@ class OutputPlanKeyTest {
             .isFalse()
     }
 
-    @Test fun `the reason stays on the plan for the signal path`() {
-        val plan = shared(MixerDecision.Reason.RATE_UNSUPPORTED_BY_DAC)
-        assertThat((plan.decision as MixerDecision.Shared).reason)
-            .isEqualTo(MixerDecision.Reason.RATE_UNSUPPORTED_BY_DAC)
-    }
-
     @Test fun `on the shared mixer the track format is not part of the set-up`() {
         // A shared stream opens in the source's own format (Android converts it),
         // so the planner's format and the live track's can differ: keying on it

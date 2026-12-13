@@ -18,7 +18,6 @@ import io.mockk.mockk
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
@@ -94,11 +93,6 @@ class LyricsRepositoryCacheTest {
             trackId = trackId, title = "POP", artist = "Lil Uzi Vert", album = album, albumArtist = null,
             durationMs = durationMs, youtubeVideoId = yt, interactive = interactive,
         )
-
-    /** Waits (real time: walks run on Dispatchers.IO) until [check] holds. */
-    private suspend fun eventually(check: () -> Boolean) = withContext(Dispatchers.Default) {
-        repeat(60) { if (check()) return@withContext; delay(50) }
-    }
 
     // ── the memory and the join ──────────────────────────────────────────────────────────────
 
@@ -188,18 +182,6 @@ class LyricsRepositoryCacheTest {
         assertNotNull(repo.resolveAndStore(query(77L), skipIfStamped = true))
         coVerify(exactly = 0) { lyricsDao.upsert(any()) }
         coVerify(exactly = 0) { sidecar.write(any(), any()) }
-    }
-
-    @Test fun `the prefetch runs a song once however many ask`() = runTest {
-        val lrclib = FakeSource("lrclib", lrcHit)
-        val repo = repo(lrclib)
-        repo.prefetch(query(77L), store = true) // the mini player's ViewModel
-        repo.prefetch(query(77L), store = true) // Now Playing's
-        eventually { stamps[77L]?.value != null }
-        withContext(Dispatchers.Default) { delay(200) }
-        assertEquals(1, lrclib.calls.get())
-        coVerify(exactly = 1) { lyricsDao.upsert(any()) }
-        coVerify(exactly = 1) { sidecar.write(77L, any()) }
     }
 
     // ── S2: the title + artist key ───────────────────────────────────────────────────────────

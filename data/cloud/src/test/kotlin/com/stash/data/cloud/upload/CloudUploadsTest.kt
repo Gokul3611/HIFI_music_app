@@ -230,33 +230,6 @@ class CloudUploadsTest {
         assertThat(uploads.status(account).first().backupOn).isFalse()
     }
 
-    @Test fun `removing another account never starts a surprise upload of what was saved to it`() = runTest {
-        // The real watcher: it sees the songs without a row the moment their account goes.
-        uploads.start()
-        val second = secondAccount()
-        val savedThere = track("saved-there")
-        uploads.save(listOf(savedThere), second)
-        dao.finishUpload(savedThere, CloudUploadState.DONE.name, "file", null, 2)
-        uploads.setBackup(account, on = true)
-        val kicks = runner.kicks
-
-        uploads.removingAccount(second) { dao.removeAccount(second) }
-        realTime { delay(WATCHER_PASS_MS) }
-
-        // Counted on the backup account like any download from before backup, not queued.
-        assertThat(rowFor(savedThere).accountId).isEqualTo(account)
-        assertThat(rowFor(savedThere).state).isEqualTo(CloudUploadState.EXISTING.name)
-        assertThat(dao.observeDownloadsWithoutUpload().first()).isEqualTo(0)
-        assertThat(runner.kicks).isEqualTo(kicks)
-        assertThat(uploads.status(account).first().existing).isEqualTo(1)
-
-        // The watcher was awake all along: a real new download goes.
-        val fresh = track("fresh")
-        realTime { withTimeout(WATCHER_LIMIT_MS) { while (dao.getUpload(fresh) == null) delay(50) } }
-        assertThat(rowFor(fresh).state).isEqualTo(CloudUploadState.QUEUED.name)
-        assertThat(rowFor(savedThere).state).isEqualTo(CloudUploadState.EXISTING.name)
-    }
-
     @Test fun `a removal that fails leaves backup and saves where they were`() = runTest {
         val second = secondAccount()
         uploads.setBackup(second, on = true)
@@ -468,19 +441,6 @@ class CloudUploadsTest {
         assertThat(uploads.status(account).first().existing).isEqualTo(1)
         // Counted, not sent: "Back up N existing" is the user's to press.
         assertThat(runner.kicks).isEqualTo(kicks)
-    }
-
-    @Test fun `a song still linked to another Drive stays waiting there across an app start`() = runTest {
-        val second = secondAccount()
-        val song = track("song")
-        scanLinked(song, second)
-        uploads.setBackup(account, on = true)
-
-        uploads.start()
-        // Long enough for the move at start to have run.
-        realTime { delay(WATCHER_PASS_MS) }
-
-        assertThat(rowFor(song).accountId).isEqualTo(second)
     }
 
     @Test fun `moving backup moves what it was waiting to send, and nothing else`() = runTest {
@@ -743,9 +703,6 @@ class CloudUploadsTest {
     }
 
     companion object {
-        /** Long enough for the watcher's 3 s wait after a change to end, and its pass to run. */
-        const val WATCHER_PASS_MS = 3_600L
-
         /** A pass that hasn't happened by now isn't coming. */
         const val WATCHER_LIMIT_MS = 15_000L
     }

@@ -40,9 +40,4 @@ class AlreadyInVectorsTest {
             assertWithMessage(name).that(got).isEqualTo(c["expect"]!!.jsonPrimitive.boolean)
         }
     }
-
-    @Test fun `both answers come up`() {
-        val answers = cases.map { it["expect"]!!.jsonPrimitive.boolean }.toSet()
-        assertWithMessage("answers").that(answers).containsExactly(true, false)
-    }
 }

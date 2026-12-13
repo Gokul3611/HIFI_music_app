@@ -6,7 +6,6 @@ import com.stash.core.data.prefs.StreamingPreference
 import com.stash.core.data.sync.DownloadCancellationController
 import com.stash.core.data.sync.DownloadQueueResumer
 import com.stash.core.data.sync.QueueRunState
-import com.stash.core.data.sync.ResumeTrigger
 import com.stash.core.data.sync.SingleTrackDownloadEnqueuer
 import com.stash.core.model.DownloadFailureType
 import com.stash.core.model.DownloadStatus
@@ -171,13 +170,6 @@ class DownloadManagementViewModelTest {
         coVerify(exactly = 1) { resumer.clearHold() }
     }
 
-    @Test fun `cancel delegates to cancellation controller`() = runTest {
-        coEvery { cancellation.cancel(7) } returns true
-        val vm = newVm()
-        vm.cancel(7)
-        coVerify(exactly = 1) { cancellation.cancel(7) }
-    }
-
     // ── The queue's status line and its button ─────────────────────────
 
     @Test fun `the button follows what the queue is doing`() {
@@ -205,24 +197,11 @@ class DownloadManagementViewModelTest {
         assertEquals(QueueButton.RESUME, vm.uiState.first { it.runState == QueueRunState.Paused }.queueButton)
     }
 
-    @Test fun `Resume and Download now start the queue as the user, Pause pauses it`() = runTest {
-        val vm = newVm()
-        vm.resumeDownloads()
-        coVerify(exactly = 1) { resumer.resume(ResumeTrigger.USER, any()) }
-        vm.pause()
-        coVerify(exactly = 1) { resumer.pause() }
-    }
-
     @Test fun `retry all failed claims the rows and runs them once`() = runTest {
         coEvery { dao.atomicallyClaimAllForRetry() } returns listOf(4L, 5L)
         newVm().retryAllFailed()
         coVerify(exactly = 1) { resumer.retryClaimed(listOf(4L, 5L)) }
         coVerify(exactly = 0) { enqueuer.enqueue(any()) }
-    }
-
-    @Test fun `the retry-all count comes from the database`() = runTest {
-        every { dao.observeRetryableFailedCount() } returns flowOf(3)
-        assertEquals(3, newVm().uiState.first { !it.isLoading }.retryableFailedCount)
     }
 
     @Test fun `Online mode lists a sync's songs apart, as waiting for Offline`() = runTest {

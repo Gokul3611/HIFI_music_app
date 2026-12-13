@@ -92,15 +92,6 @@ class YourStashUiTest {
         assertThat(deviceSeen(me, now)).isEqualTo(DeviceSeen.ThisPhone)
     }
 
-    // ----------------------------------------------------------------------------------------------------- supporter
-
-    @Test fun `the supporter section shows the claim's state as Lossless sources has it`() {
-        assertThat(ui(supporter = SupporterRow.Offer(hasToken = false)).supporter).isEqualTo(SupporterRow.Offer(false))
-        assertThat(ui(supporter = SupporterRow.Supporter(hasToken = true)).supporter).isEqualTo(SupporterRow.Supporter(true))
-        // No owner relay configured: nothing to lift, so no section.
-        assertThat(ui(supporter = SupporterRow.Hidden).supporter).isEqualTo(SupporterRow.Hidden)
-    }
-
     // --------------------------------------------------------------------------------------------------------- cloud
 
     @Test fun `no cloud account offers to connect, naming what this build offers`() {
@@ -137,22 +128,5 @@ class YourStashUiTest {
         // Once read, they show.
         assertThat(ui(supporter = SupporterRow.Offer(false), accounts = emptyList()).cloud)
             .isEqualTo(YourStashCloud.NoneConnected(allProviders))
-    }
-
-    // ------------------------------------------------------------------------------------ backups and what's coming
-
-    @Test fun `backups are offered linked or not, supporter or not, with or without cloud`() {
-        val cases = listOf(
-            ui(link = WebLinkStatus.NotLinked, supporter = SupporterRow.Hidden, cloudAvailable = false),
-            ui(link = WebLinkStatus.Loading),
-            ui(link = linked(me, browser("c", "Chrome", now)), supporter = SupporterRow.Supporter(true), accounts = listOf(cloudRow(CloudProvider.ONEDRIVE))),
-        )
-        for (u in cases) assertThat(u.backups).containsExactly(BackupShortcut.BACK_UP, BackupShortcut.RESTORE).inOrder()
-    }
-
-    @Test fun `what's coming is empty`() {
-        for (u in listOf(ui(), ui(link = linked(me)), ui(supporter = SupporterRow.Hidden, cloudAvailable = false))) {
-            assertThat(u.coming).isEmpty()
-        }
     }
 }

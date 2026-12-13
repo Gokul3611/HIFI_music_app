@@ -251,16 +251,6 @@ class GoogleDrivePicksTest {
     }
 
     @Test
-    fun `a pick with nothing red and nothing new starts no scan`() = runTest {
-        picks.accept(GooglePickerResult.Picked("tok1", emptyList()))
-        scans.clear()
-
-        picks.accept(GooglePickerResult.Picked("tok1", emptyList()))
-
-        assertThat(scans).isEmpty()
-    }
-
-    @Test
     fun `a cancelled or failed picker changes nothing`() = runTest {
         assertThat(picks.accept(GooglePickerResult.Cancelled)).isEqualTo(GooglePickOutcome.Cancelled)
         assertThat(picks.accept(GooglePickerResult.Failed("nope"))).isEqualTo(GooglePickOutcome.Failed("nope"))

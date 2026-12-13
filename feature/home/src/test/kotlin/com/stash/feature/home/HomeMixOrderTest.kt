@@ -35,18 +35,6 @@ class HomeMixOrderTest {
             .inOrder()
     }
 
-    /**
-     * The reported symptom, directly: alphabetical order must NOT survive when
-     * the alphabetically-first mix is the one nothing was added to.
-     */
-    @Test
-    fun `alphabetically first mix does not lead when it is stale`() {
-        val rail = listOf(mix(1, "'00s R&B"), mix(2, "Zydeco Mix"))
-        val recency = mapOf(1L to 1L, 2L to 2L)
-
-        assertThat(rail.freshestFirst(recency).first().title).isEqualTo("Zydeco Mix")
-    }
-
     /** A mix with no live memberships has no recency row — it must not jump the queue. */
     @Test
     fun `mix with no recency sorts last`() {

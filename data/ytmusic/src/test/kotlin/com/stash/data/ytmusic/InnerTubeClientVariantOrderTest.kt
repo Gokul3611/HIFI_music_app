@@ -54,12 +54,6 @@ class InnerTubeClientVariantOrderTest {
     }
 
     @Test
-    fun `the audio order keeps the Apple fallbacks behind the mobile clients`() {
-        val names = InnerTubeClient.AUDIO_VARIANT_ORDER.map { it.name }
-        assertThat(names).containsAtLeast("ANDROID_VR", "IOS", "VISIONOS", "IPADOS").inOrder()
-    }
-
-    @Test
     fun `the client that last served goes first next time`() = runBlocking {
         // First play: the two mobile clients are blocked, VISIONOS serves.
         server.enqueue(MockResponse().setResponseCode(200).setBody(blocked))

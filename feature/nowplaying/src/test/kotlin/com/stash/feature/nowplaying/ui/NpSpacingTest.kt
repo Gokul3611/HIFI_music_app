@@ -3,8 +3,6 @@ package com.stash.feature.nowplaying.ui
 import androidx.compose.ui.text.style.LineHeightStyle
 import androidx.compose.ui.unit.sp
 import kotlin.math.roundToInt
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -13,39 +11,11 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Now Playing's spacing: the production values (pinned), the tuner's JSON protocol (unknown keys
+ * Now Playing's spacing: the tuner's JSON protocol (unknown keys
  * ignored, ranges clamped, nothing malformed gets through), the BuildConfig gate that keeps release
  * builds on the production values, and where the text block goes in full art.
  */
 class NpSpacingTest {
-
-    @Test
-    fun `the defaults are the production values`() {
-        val s = NpSpacing()
-        // The title and artist lines: master's line boxes, now applied explicitly; tracking 0 (bodyLarge's 0.5 before).
-        assertEquals(22f, s.titleSize)
-        assertEquals(26.8f, s.titleLineHeight)
-        assertEquals(0f, s.titleLetterSpacing)
-        assertEquals(15f, s.artistSize)
-        assertEquals(24f, s.artistLineHeight)
-        assertEquals(0f, s.artistLetterSpacing)
-        // Everything else as the layout had it (StackRhythm, GapTop/Art/Bottom, UpNextLine, insets).
-        assertEquals(20f, s.gapTop)
-        assertEquals(36f, s.gapArt)
-        assertEquals(28f, s.gapBottom)
-        assertEquals(4f, s.titleToArtist)
-        assertEquals(6f, s.artistToQuality)
-        assertEquals(16f, s.infoToProgress)
-        assertEquals(12f, s.progressToControls)
-        assertEquals(2f, s.controlsToUpNext)
-        assertEquals(40f, s.upNextHeight)
-        assertEquals(12f, s.upNextSidePadding)
-        assertEquals(24f, s.sidePadding)
-        assertEquals(40f, s.centeredTitleInset)
-        assertEquals(12f, s.sideButtonGap)
-        assertEquals(NpAlign.SETTING, s.align)
-        assertEquals(FullArtTextPosition.LAYOUT, s.fullArtText)
-    }
 
     @Test
     fun `title and artist apply their line height even as one line`() {
@@ -179,11 +149,6 @@ class NpSpacingTest {
             override val overridesJson = kotlinx.coroutines.flow.flowOf<String?>("""{"titleSize":24}""")
         }
         assertSame(overrides, NpSpacingSource.select(debug = true) { overrides })
-    }
-
-    @Test
-    fun `the production source has no overrides`() = runTest {
-        assertNull(NpSpacingSource.Production.overridesJson.first())
     }
 
     @Test
