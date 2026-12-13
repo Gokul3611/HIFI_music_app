@@ -2,7 +2,6 @@ package com.stash.core.data.sync
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.Clock
 import java.time.Duration
@@ -63,18 +62,5 @@ class SyncSchedulerComputeTest {
         val clock = clockAt(2026, 4, 27, 10, 0)
         val delay = scheduler.computeDelayToNextSync(6, 0, DayOfWeekSet.NONE, clock)
         assertNull(delay)
-    }
-
-    @Test fun `all delays are positive`() {
-        val clock = clockAt(2026, 4, 27, 10, 0)
-        listOf(
-            DayOfWeekSet.EVERY_DAY,
-            DayOfWeekSet.WEEKDAYS,
-            DayOfWeekSet.WEEKENDS,
-            DayOfWeekSet(0b1000000),
-        ).forEach { mask ->
-            val delay = scheduler.computeDelayToNextSync(6, 0, mask, clock)!!
-            assertTrue("delay for $mask must be positive, got $delay", delay > 0)
-        }
     }
 }

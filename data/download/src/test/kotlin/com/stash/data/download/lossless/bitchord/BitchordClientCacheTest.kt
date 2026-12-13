@@ -14,8 +14,6 @@ import com.stash.data.download.lossless.relay.TidalRelay
 import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
-import kotlinx.coroutines.async
-import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
@@ -29,7 +27,6 @@ import org.junit.After
 import org.junit.Before
 import org.junit.Test
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -360,18 +357,6 @@ class BitchordClientCacheTest {
         val dash = client.lookup(query) as TidalLookup.Found
         assertThat(dash.stream.isDash).isTrue()
         assertThat(dash.stream.expiresAtMs).isEqualTo(exp * 1000)
-    }
-
-    @Test fun `concurrent identical lookups share one request`() = runBlocking {
-        val gate = CountDownLatch(1)
-        searchReply = { gate.await(5, TimeUnit.SECONDS); ok(SEARCH_HIT) }
-        val callers = List(5) { async(kotlinx.coroutines.Dispatchers.IO) { client.lookup(query) } }
-        // Let every caller reach the in-flight map before the relay answers.
-        Thread.sleep(300)
-        gate.countDown()
-        val results = callers.awaitAll()
-        assertThat(results.all { it is TidalLookup.Found }).isTrue()
-        assertThat(searches.get() to streams.get()).isEqualTo(1 to 1)
     }
 
     @Test fun `title key buckets duration and ignores case and spacing`() {

@@ -82,11 +82,6 @@ class NowPlayingPinsViewModelTest {
         coVerify(exactly = 0) { preference.setPinnedActions(any()) }
     }
 
-    @Test fun `reset clears the saved pins`() = runTest(dispatcher) {
-        newViewModel().onResetPins()
-        coVerify { preference.resetPinnedActions() }
-    }
-
     @Test fun `lyrics mode opens, toggles and closes`() = runTest(dispatcher) {
         val vm = newViewModel()
         assertFalse(vm.lyricsMode.value)

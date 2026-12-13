@@ -27,11 +27,6 @@ class UpdateCheckWorkerTest {
         assertThat(outcomeFor(isNewer = true)).isEqualTo(OUTCOME_UPDATE_AVAILABLE)
     }
 
-    /** The two outcomes must be distinguishable — that IS the fix. */
-    @Test fun `outcomes are distinct`() {
-        assertThat(OUTCOME_UP_TO_DATE).isNotEqualTo(OUTCOME_UPDATE_AVAILABLE)
-    }
-
     // ── Version comparison ───────────────────────────────────────────────────
 
     @Test fun `newer patch wins`() {

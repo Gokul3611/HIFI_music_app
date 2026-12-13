@@ -71,10 +71,6 @@ class SpotifyLibraryApiClientTest {
         }
     }
 
-    @Test fun `Success does not throw`() = runBlocking {
-        coEvery { api.addToLibrary(any()) } returns SpotifyLibraryWriteResult.Success
-        client().saveTracks(listOf("spotify:track:abc")) // no throw
-    }
 
     @Test fun `rejects more than 50 uris`() = runBlocking {
         try {

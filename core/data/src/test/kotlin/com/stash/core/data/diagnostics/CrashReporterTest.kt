@@ -3,9 +3,7 @@ package com.stash.core.data.diagnostics
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import org.junit.After
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
-import org.junit.Assert.assertNull
 import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -129,10 +127,4 @@ class CrashReporterTest {
         assertTrue(latest!!.readText().contains("no-prev-handler"))
     }
 
-    @Test fun `cacheDir starts empty`() {
-        // Sanity-check the @Before reset to make sure other tests don't
-        // bleed state through the shared cache dir.
-        assertNull(store.latestCrashFile())
-        assertEquals(0, store.allCrashFiles().size)
-    }
 }

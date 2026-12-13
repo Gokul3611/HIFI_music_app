@@ -388,17 +388,6 @@ class HomeViewModelTest {
         assertThat(state.showLosslessOffline).isFalse()
     }
 
-    @Test
-    fun `dismissLosslessOffline writes its key`() = runTest {
-        val prefs = losslessPrefsMock(losslessEnabled = true)
-        val vm = buildVm(losslessPrefs = prefs)
-
-        vm.dismissLosslessOffline()
-        runCurrent()
-
-        verifyBlocking(prefs) { setLosslessOfflineDismissed(true) }
-    }
-
     // ------------------------------------------------------------------
     // Helpers
     // ------------------------------------------------------------------

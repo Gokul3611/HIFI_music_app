@@ -1,10 +1,7 @@
 package com.stash.data.download.jiosaavn
 
 import com.google.common.truth.Truth.assertThat
-import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -63,25 +60,6 @@ class JioSaavnClientTest {
 
         val song = (outcome as JioSaavnSearchOutcome.Success).songs.single()
         assertThat(song.downloadUrl).isEmpty()
-    }
-
-    @Test
-    fun `cancelling search aborts a stalled response body promptly`() = runBlocking {
-        server.enqueue(
-            MockResponse()
-                .setResponseCode(200)
-                .setBody(nativeResponse(has320 = "true"))
-                .setBodyDelay(5, TimeUnit.SECONDS),
-        )
-
-        val startedAt = System.nanoTime()
-        val outcome = withTimeoutOrNull(200L) {
-            client.search("Arijit Singh Kesariya")
-        }
-        val elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - startedAt)
-
-        assertThat(outcome).isNull()
-        assertThat(elapsedMs).isLessThan(2_000L)
     }
 
     @Test

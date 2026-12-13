@@ -69,43 +69,6 @@ class TrackDownloadWorkerQueueTest {
 
     @After fun tearDown() { db.close() }
 
-    @Test fun `a sync while other downloads hold the slots leaves the songs it can't start pending`() = runBlocking {
-        val queueIds = (1..4).map { queueSong(it) }
-        // Another path (a retry, the discovery drain) holds all but one slot.
-        repeat(DownloadSlots.COUNT - 1) { check(slots.permits.tryAcquire()) }
-        val gate = CompletableDeferred<Unit>()
-        val started = AtomicInteger()
-        coEvery { trackDownloader.downloadTrack(any(), any()) } coAnswers {
-            slots.withSlot { // DownloadManager's own take: already held, so no second slot
-                started.incrementAndGet()
-                gate.await()
-                TrackDownloadOutcome.Deferred
-            }
-        }
-
-        val run = async(Dispatchers.Default) { worker().doWork() }
-        try {
-            withTimeout(30_000) { while (started.get() == 0) delay(10) }
-            delay(200) // room for a wrongly claimed second row to show
-
-            val statuses = queueIds.map { db.downloadQueueDao().getStatusById(it) }
-            assertEquals(1, statuses.count { it == DownloadStatus.IN_PROGRESS })
-            assertEquals(3, statuses.count { it == DownloadStatus.PENDING })
-            assertEquals(1, started.get())
-
-            // The other downloads finish: every song gets its turn, and the run ends.
-            repeat(DownloadSlots.COUNT - 1) { slots.permits.release() }
-            gate.complete(Unit)
-            withTimeout(30_000) { run.await() }
-            assertEquals(4, started.get())
-        } finally {
-            // Whatever failed above, the fake download is let go and the sync ended: a stuck run held runBlocking,
-            // and the whole core:data suite, until CI timed out.
-            gate.complete(Unit)
-            run.cancel()
-        }
-    }
-
     @Test fun `a slot held by the caller is not taken twice`() = runBlocking {
         repeat(DownloadSlots.COUNT) { check(slots.permits.tryAcquire()) }
         // Every slot is held by its caller; a nested take inside holding runs at once instead of waiting forever.

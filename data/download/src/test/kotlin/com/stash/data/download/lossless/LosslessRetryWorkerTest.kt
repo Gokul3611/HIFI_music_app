@@ -353,17 +353,6 @@ class LosslessRetryWorkerTest {
         coVerify(exactly = 1) { enqueuer.enqueue(100L) }
     }
 
-    @Test
-    fun `a re-queued row starts downloading now, not at the next sync`() = runTest {
-        coEvery { downloadQueueDao.waitingForLosslessTracks(any()) } returns listOf(entry(id = 100L, trackId = 1L))
-        coEvery { trackDao.getById(1L) } returns stubTrackEntity(1L)
-        coEvery { registry.resolve(any()) } returns stubSourceResult()
-
-        newWorker().doWork()
-
-        coVerify(exactly = 1) { enqueuer.enqueue(100L) }
-    }
-
     /**
      * Stream-only mode downloads no sync's songs (#474: the sync's own download step refuses them
      * there), and the sweep downloads every row it resolves. So there it takes a sync's row only

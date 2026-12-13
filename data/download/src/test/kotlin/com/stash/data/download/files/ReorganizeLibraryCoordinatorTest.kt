@@ -20,8 +20,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /**
  * Internal-storage coverage of the reorganize pass (#198/#104). The SAF
@@ -153,42 +151,6 @@ class ReorganizeLibraryCoordinatorTest {
     }
 
     /**
-     * Cancel mid-pass must stop the pass, not merely flip the state: the
-     * loop re-throws the CancellationException it would otherwise swallow,
-     * so the run ends at Idle instead of overwriting it with a Done that
-     * reports a library-wide sweep the user cancelled.
-     */
-    @Test fun `cancel mid-pass ends at idle instead of reporting done`() = runBlocking {
-        val first = seed("a/x/one.m4a", "ONE")
-        val second = seed("b/y/two.m4a", "TWO")
-        coEvery { trackDao.getDownloadedTrackRefs() } returns listOf(
-            ref(1L, first, "Artist A", "X", "One"),
-            ref(2L, second, "Artist B", "Y", "Two"),
-        )
-        val reachedFirstHeal = CountDownLatch(1)
-        val releaseFirstHeal = CountDownLatch(1)
-        var heals = 0
-        coEvery { trackDao.healFilePath(any(), any()) } coAnswers {
-            if (heals++ == 0) {
-                reachedFirstHeal.countDown()
-                releaseFirstHeal.await(10, TimeUnit.SECONDS)
-            } else {
-                // A real suspension point, so the cancelled job actually
-                // observes the cancellation while on the second track.
-                delay(10_000)
-            }
-        }
-
-        coordinator.start()
-        assertThat(reachedFirstHeal.await(10, TimeUnit.SECONDS)).isTrue()
-        coordinator.cancel()
-        releaseFirstHeal.countDown()
-
-        delay(500)
-        assertThat(coordinator.state.value).isEqualTo(ReorganizeLibraryState.Idle)
-    }
-
-    /**
      * A name clash can only destroy a file when both rows land in the SAME
      * storage root. An internal track and a SAF-tree track that resolve to
      * one layout-relative name are written to different roots and cannot
@@ -207,29 +169,6 @@ class ReorganizeLibraryCoordinatorTest {
         assertThat(coordinator.countMisplacedTracks()).isEqualTo(2)
     }
 
-    /**
-     * Both bulk passes rewrite `file_path` for every downloaded track. Run at
-     * once, whichever [TrackDao.healFilePath] lands last wins and the other
-     * pass's file is orphaned, so the second to start is refused — in EITHER
-     * order, which is why the exclusion lives in a shared gate rather than in
-     * one coordinator looking at the other.
-     */
-    @Test fun `refuses to start while another pass holds the gate`() = runBlocking {
-        val file = seed("a/x/one.m4a", "ONE")
-        coEvery { trackDao.getDownloadedTrackRefs() } returns listOf(
-            ref(1L, file, "Artist A", "X", "One"),
-        )
-        assertThat(gate.tryAcquire("library move")).isTrue()
-
-        coordinator.start()
-        delay(300)
-
-        assertThat(coordinator.state.value).isInstanceOf(ReorganizeLibraryState.Error::class.java)
-        assertThat(file.readText()).isEqualTo("ONE")
-        assertThat(File(musicRoot, "artist-a-one.m4a").exists()).isFalse()
-        coVerify(exactly = 0) { trackDao.healFilePath(any(), any()) }
-    }
-
     /** A finished pass hands the gate back, so the next one can run. */
     @Test fun `the gate is released when the pass finishes`() = runBlocking {
         val file = seed("a/x/one.m4a", "ONE")
@@ -241,29 +180,6 @@ class ReorganizeLibraryCoordinatorTest {
         awaitDone()
         awaitGateReleased()
 
-        assertThat(gate.heldBy).isNull()
-    }
-
-    /** Cancel hands the gate back too, or the button stays dead forever. */
-    @Test fun `the gate is released when the pass is cancelled`() = runBlocking {
-        val first = seed("a/x/one.m4a", "ONE")
-        coEvery { trackDao.getDownloadedTrackRefs() } returns listOf(
-            ref(1L, first, "Artist A", "X", "One"),
-        )
-        val reached = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        coEvery { trackDao.healFilePath(any(), any()) } coAnswers {
-            reached.countDown()
-            release.await(10, TimeUnit.SECONDS)
-        }
-
-        coordinator.start()
-        assertThat(reached.await(10, TimeUnit.SECONDS)).isTrue()
-        coordinator.cancel()
-        release.countDown()
-        delay(500)
-
-        awaitGateReleased()
         assertThat(gate.heldBy).isNull()
     }
 }

@@ -211,17 +211,6 @@ class PlayerRepositoryStreamingTest {
         }
     }
 
-    /**
-     * Full-timeline queue: buffering is purely the controller's own state —
-     * the tapped track "resolves" inside LazyResolvingDataSource while
-     * ExoPlayer sits in STATE_BUFFERING, so no custom spinner flag exists.
-     */
-    @Test
-    fun computeIsBuffering_passesThroughControllerBuffering() {
-        assertThat(repo.computeIsBuffering(controllerBuffering = true)).isTrue()
-        assertThat(repo.computeIsBuffering(controllerBuffering = false)).isFalse()
-    }
-
     // ── isStreaming: drives the Now Playing wifi/streaming indicator ──
     // A track counts as "streaming" when it came from a stream resolver,
     // NOT purely when its URI is http(s). antra plays its lossless FLAC

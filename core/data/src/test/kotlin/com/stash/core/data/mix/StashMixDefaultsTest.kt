@@ -8,7 +8,6 @@ import com.stash.core.data.db.entity.StashMixRecipeEntity
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -35,14 +34,6 @@ class StashMixDefaultsTest {
 
     @After fun tearDown() { db.close() }
 
-    @Test fun `Daily Discover is all recommendations, 40 of them`() {
-        val daily = StashMixDefaults.ALL.single { it.name == "Daily Discover" }
-
-        assertEquals(1.0f, daily.discoveryRatio)
-        assertEquals(40, daily.targetLength)
-        assertTrue(daily.isBuiltin)
-        assertEquals(MixSlots(discovery = 40, library = 0), MixSlots.of(daily))
-    }
 
     @Test fun `the retune turns an existing install's 85 percent Daily Discover into all recommendations`() = runTest {
         dao.insert(

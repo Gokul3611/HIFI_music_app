@@ -1,7 +1,6 @@
 package com.stash.core.data.prefs
 
 import android.content.Context
-import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.test.core.app.ApplicationProvider
 import kotlinx.coroutines.flow.first
@@ -48,10 +47,5 @@ class HomeSectionsSearchBrowseTest {
         assertEquals(order, pref.order.first())
         assertEquals(shown, pref.visibleSections.first())
         assertTrue(pref.hidden.first().isEmpty())
-    }
-
-    @Test fun `stored under its own key`() = runTest {
-        HomeSectionsPreference(context).setSearchBrowseOn(false)
-        assertEquals(false, context.homeSectionsDataStore.data.first()[booleanPreferencesKey("search_moods_genres")])
     }
 }

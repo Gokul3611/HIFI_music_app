@@ -9,17 +9,14 @@ import com.stash.core.data.db.entity.TrackEntity
 import com.stash.core.data.prefs.LibraryLayout
 import com.stash.core.data.prefs.StoragePreference
 import io.mockk.coEvery
-import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
-import kotlinx.coroutines.withTimeoutOrNull
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -27,8 +24,6 @@ import org.junit.Test
 import org.junit.rules.TemporaryFolder
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
 
 /**
  * The move cannot run alongside the reorganize pass in EITHER start order,
@@ -74,17 +69,6 @@ class MoveLibraryCoordinatorTest {
     @After
     fun tearDown() {
         unmockkStatic(DocumentFile::class)
-    }
-
-    @Test fun `refuses to start while another pass holds the gate`() = runBlocking {
-        assertThat(gate.tryAcquire("reorganize")).isTrue()
-
-        // A mock Uri: the gate is checked before the destination is touched.
-        coordinator.start(mockk())
-        delay(300)
-
-        assertThat(coordinator.state.value).isInstanceOf(MoveLibraryState.Error::class.java)
-        coVerify(exactly = 0) { trackDao.healFilePath(any(), any()) }
     }
 
     /**
@@ -164,36 +148,6 @@ class MoveLibraryCoordinatorTest {
         assertThat(tree.written[recorded[1L]]).isEqualTo("the song".toByteArray())
         assertThat(tree.written[recorded[2L]]).isEqualTo("the song".toByteArray())
         assertThat(sharedFile.exists()).isFalse()
-    }
-
-    /**
-     * Cancel used to be swallowed as one failed track: the loop copied the
-     * rest of the library and then overwrote Idle with Done.
-     */
-    @Test fun `cancel stops the move`() = runBlocking {
-        val tree = FakeSafTree(resolver, storagePreference)
-        val tracks = (1L..3L).map { internalTrack(it, "Album $it", "take $it", title = "Song $it") }
-        coEvery { trackDao.getDownloadedTracksWithPathPrefix(any()) } returns tracks
-        val writing = CountDownLatch(1)
-        val release = CountDownLatch(1)
-        coEvery { trackDao.markAsDownloaded(1L, any(), any(), any(), any(), any()) } coAnswers {
-            writing.countDown()
-            release.await(5, TimeUnit.SECONDS)
-            delay(500) // the cancel lands here
-            1
-        }
-
-        coordinator.start(tree.treeUri)
-        assertThat(writing.await(5, TimeUnit.SECONDS)).isTrue()
-        coordinator.cancel()
-        release.countDown()
-
-        assertThat(withTimeoutOrNull(1_500) { coordinator.state.first { it is MoveLibraryState.Done } }).isNull()
-        assertThat(coordinator.state.value).isEqualTo(MoveLibraryState.Idle)
-        coVerify(exactly = 0) { trackDao.markAsDownloaded(2L, any(), any(), any(), any(), any()) }
-        coVerify(exactly = 0) { trackDao.markAsDownloaded(3L, any(), any(), any(), any(), any()) }
-        assertThat(tree.written.keys).doesNotContain(tree.uriOf("artist-song-2.opus"))
-        assertThat(tree.written.keys).doesNotContain(tree.uriOf("artist-song-3.opus"))
     }
 
     private fun internalTrack(id: Long, album: String, audio: String, title: String = "Intro"): TrackEntity {

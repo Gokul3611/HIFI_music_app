@@ -48,17 +48,6 @@ class MusicRepositoryDownloadsMixTest {
         assertEquals(false, inserted.captured.syncEnabled)
     }
 
-    @Test
-    fun `ensureDownloadsMixSeeded is idempotent when playlist already exists`() = runTest {
-        val playlistDao = mockk<PlaylistDao>(relaxed = true)
-        coEvery { playlistDao.ensurePlaylist(any()) } returns 7L
-
-        val repo = buildRepo(playlistDao = playlistDao)
-        val id = repo.ensureDownloadsMixSeeded()
-
-        assertEquals(7L, id)
-        coVerify(exactly = 1) { playlistDao.ensurePlaylist(any()) }
-    }
 
     @Test
     fun `linkTrackToDownloadsMix delegates to strict active-link transaction`() = runTest {

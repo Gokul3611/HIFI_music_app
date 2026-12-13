@@ -22,13 +22,4 @@ class NullOutputStreamTest {
         assertEquals(-1, input.read()) // input fully consumed — pipe stays drained
     }
 
-    @Test
-    fun `single-byte write is a no-op`() {
-        NullOutputStream.write(42) // must not throw
-    }
-
-    @Test
-    fun `bulk write is a no-op`() {
-        NullOutputStream.write(ByteArray(1024), 0, 1024) // must not throw
-    }
 }

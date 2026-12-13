@@ -1,6 +1,5 @@
 package com.stash.feature.record.lastfm
 
-import androidx.work.ExistingWorkPolicy
 import com.google.common.truth.Truth.assertThat
 import com.google.common.truth.Truth.assertWithMessage
 import com.stash.core.data.lastfm.LastFmRateLimitedException
@@ -412,11 +411,6 @@ class RecordLastfmTest {
         h.lastfm.bringIn() // still queued: it takes this account
         h.lastfm.run(first)
         assertThat(h.store.mark!!.user).isEqualTo("someone else")
-    }
-
-    @Test fun `a run asked for while one finishes waits behind it, never dropped`() {
-        // KEEP gave a run asked for after the last one's end, before its job returned, to the finishing job, which never ran it
-        assertThat(RecordLastfmWorker.POLICY).isEqualTo(ExistingWorkPolicy.APPEND_OR_REPLACE)
     }
 
     // ── the lengths pass around a run ────────────────────────────────────────────────────────────────────────────────

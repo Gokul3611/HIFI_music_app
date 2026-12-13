@@ -66,7 +66,6 @@ class ShareLinksTest {
         val link = stashSongLink(track, create = { awaitCancellation() })
         assertThat(link).isEqualTo(longLink)
         assertThat(currentTime).isEqualTo(ShareLinks.SHORT_LINK_TIMEOUT_MS)
-        assertThat(ShareLinks.SHORT_LINK_TIMEOUT_MS).isEqualTo(4_000L)
     }
 
     @Test

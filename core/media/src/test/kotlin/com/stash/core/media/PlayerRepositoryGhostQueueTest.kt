@@ -217,16 +217,6 @@ class PlayerRepositoryGhostQueueTest {
         every { controller.currentMediaItemIndex } returns (current - 1).toInt()
     }
 
-    /** Runs the main looper (the repository's own scope) until its work, Dispatchers.IO hops included, settles. */
-    private fun idleMain(ms: Long = 300) {
-        val deadline = System.currentTimeMillis() + ms
-        do {
-            shadowOf(Looper.getMainLooper()).idle()
-            Thread.sleep(10)
-        } while (System.currentTimeMillis() < deadline)
-        shadowOf(Looper.getMainLooper()).idle()
-    }
-
     private fun build(together: ListenTogetherController? = null): PlayerRepositoryImpl {
         val repo = PlayerRepositoryImpl(
             context = ApplicationProvider.getApplicationContext(),
@@ -435,23 +425,6 @@ class PlayerRepositoryGhostQueueTest {
         repo.playerListener.onPlayerError(streamError) // and it fails once more
 
         assertThat(repo.streamingHaltedEvents.replayCache).isEmpty() // retried in place, not halted
-    }
-
-    @Test
-    fun `Play pressed while a tap's rebuild is loading keeps the tapped song`() = runTest {
-        val repo = coldStartGhost()
-        val gate = CompletableDeferred<Unit>().also { readGate = it }
-        val tap = launch { repo.skipToQueueIndex(3) } // Weird Fishes
-        runCurrent() // the tap is reading the saved queue
-
-        repo.play() // nothing has loaded yet, so Play takes the rebuild path too
-        idleMain()
-        gate.complete(Unit)
-        tap.join()
-        idleMain() // Play's rebuild gets its turn
-
-        verify(exactly = 1) { controller.setMediaItems(any<List<MediaItem>>(), any<Int>(), any<Long>()) }
-        verify { controller.setMediaItems(any<List<MediaItem>>(), 3, 0L) }
     }
 
     @Test

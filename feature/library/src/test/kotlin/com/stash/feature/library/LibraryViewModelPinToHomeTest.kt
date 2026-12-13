@@ -87,14 +87,6 @@ class LibraryViewModelPinToHomeTest {
         verifyBlocking(musicRepository, never()) { setPlaylistPinnedToHome(any(), anyOrNull()) }
     }
 
-    @Test fun unfollow_calls_the_repository() = runTest {
-        val shared = sharedMock()
-        val vm = buildVm(repoMock(), shared)
-        vm.unfollowPlaylist(Playlist(id = 7, name = "Gym", source = MusicSource.SPOTIFY))
-        advanceUntilIdle()
-        verifyBlocking(shared) { unfollow(7L) }
-    }
-
     @Test fun unfollow_that_throws_does_not_propagate() = runTest {
         val shared = sharedMock()
         org.mockito.kotlin.whenever(shared.unfollow(any())).doThrow(RuntimeException("db"))

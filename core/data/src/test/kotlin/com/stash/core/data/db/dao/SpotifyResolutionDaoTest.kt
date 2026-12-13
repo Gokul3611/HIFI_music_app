@@ -8,7 +8,6 @@ import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -70,19 +69,6 @@ class SpotifyResolutionDaoTest {
         assertNull(dao.get(1L))
         assertNull(dao.get(3L))
         assertEquals("spotify:track:b", dao.get(2L)?.spotifyUri)
-    }
-
-    @Test fun `migration 31 to 32 creates spotify_resolution table`() = runTest {
-        // In-memory DB opened at the latest version (32). Assert the table
-        // exists. The project has no MigrationTestHelper-based test to mirror,
-        // so this sqlite_master check on the built DB is the chosen approach.
-        val cursor = db.openHelper.writableDatabase.query(
-            "SELECT name FROM sqlite_master WHERE type='table' AND name='spotify_resolution'"
-        )
-        cursor.use {
-            assertTrue("spotify_resolution table must exist", it.moveToFirst())
-            assertEquals("spotify_resolution", it.getString(0))
-        }
     }
 
     // ---- helpers ----

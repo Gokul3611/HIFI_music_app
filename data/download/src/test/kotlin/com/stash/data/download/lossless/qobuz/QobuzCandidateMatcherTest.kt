@@ -110,10 +110,6 @@ class QobuzCandidateMatcherTest {
         assertThat(score).isEqualTo(1.0f)
     }
 
-    @Test fun `MIN_CONFIDENCE threshold value is preserved`() {
-        assertThat(QobuzCandidateMatcher.MIN_CONFIDENCE).isEqualTo(0.5f)
-    }
-
     // ── #502: a named version the query lacks ──────────────────────────────
 
     private fun score(

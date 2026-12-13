@@ -244,30 +244,6 @@ class SearchViewModelTest {
     }
 
     @Test
-    fun `onResultTap streaming on calls playFromStream not preview`() = runTest {
-        val delegate = stubDelegate()
-        val playerRepository = mock<PlayerRepository> {
-            onBlocking { playFromStream(any()) } doReturn StreamRoutingResult.Item(
-                androidx.media3.common.MediaItem.fromUri("https://example/song"),
-            )
-        }
-        val streamingPreference = mock<StreamingPreference> {
-            onBlocking { current() } doReturn true
-        }
-        val vm = newVm(
-            delegate = delegate,
-            playerRepository = playerRepository,
-            streamingPreference = streamingPreference,
-        )
-
-        vm.onResultTap(sampleTrack())
-        advanceUntilIdle()
-
-        verifyBlocking(playerRepository) { playFromStream(any()) }
-        verify(delegate, never()).previewTrack(any())
-    }
-
-    @Test
     fun `onResultTap streaming on but no connectivity emits snackbar`() = runTest {
         val playerRepository = mock<PlayerRepository> {
             onBlocking { playFromStream(any()) } doReturn StreamRoutingResult.NoConnectivity

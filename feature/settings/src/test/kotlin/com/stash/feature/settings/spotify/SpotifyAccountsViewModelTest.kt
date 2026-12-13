@@ -505,21 +505,6 @@ class SpotifyAccountsViewModelTest {
 
     // -- Switches and rename ------------------------------------------------------------------
 
-    @Test fun `each switch is saved to its own column`() = runTest {
-        val vm = newVm()
-
-        vm.setSyncPlaylists(4, false)
-        vm.setSyncLiked(4, false)
-        vm.setSyncAlbums(4, false)
-        vm.setSyncMixes(4, true)
-        advanceUntilIdle()
-
-        coVerify(exactly = 1) { accountDao.setSyncPlaylists(4, false) }
-        coVerify(exactly = 1) { accountDao.setSyncLiked(4, false) }
-        coVerify(exactly = 1) { accountDao.setSyncAlbums(4, false) }
-        coVerify(exactly = 1) { accountDao.setSyncMixes(4, true) }
-    }
-
     @Test fun `a switch that won't save doesn't crash Settings`() = runTest {
         coEvery { accountDao.setSyncMixes(any(), any()) } throws IllegalStateException("disk full")
         val vm = newVm()

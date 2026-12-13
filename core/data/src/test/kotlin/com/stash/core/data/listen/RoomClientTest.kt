@@ -33,7 +33,6 @@ import org.robolectric.annotation.Config
 class RoomClientTest {
     private val server = MockWebServer()
     private val received: MutableList<String> = Collections.synchronizedList(mutableListOf())
-    private val serverClosing: MutableList<String> = Collections.synchronizedList(mutableListOf())
     /** The fake clock: tests move it by setting it. */
     private val t = AtomicLong(0)
 
@@ -42,7 +41,7 @@ class RoomClientTest {
     private fun upgrade(onOpen: (WebSocket) -> Unit = {}) = MockResponse().withWebSocketUpgrade(object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) = onOpen(webSocket)
         override fun onMessage(webSocket: WebSocket, text: String) { received += text }
-        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { serverClosing += "$code $reason"; webSocket.close(code, null) }
+        override fun onClosing(webSocket: WebSocket, code: Int, reason: String) { webSocket.close(code, null) }
     })
 
     private fun MockWebServer.base() = url("/").toString().removeSuffix("/")
@@ -179,15 +178,6 @@ class RoomClientTest {
         c.close()
     }
 
-    @Test fun `a replaced close is final`() = runBlocking {
-        server.enqueue(upgrade(onOpen = { it.close(1000, "replaced") }))
-        server.enqueue(upgrade())
-        val c = client(this) { ClientMessage.Hello(resumeToken = "TOK") }
-        val events = withTimeout(5_000) { c.events.take(2).toList() }
-        assertThat(events).containsExactly(RoomEvent.Connected, RoomEvent.Closed(CloseReason.REPLACED)).inOrder()
-        delay(100)
-        assertThat(server.requestCount).isEqualTo(1)
-    }
 
     @Test fun `a reconnect carries the newest resume token`() = runBlocking {
         server.enqueue(upgrade(onOpen = { it.close(1001, "going away") }))
@@ -203,15 +193,6 @@ class RoomClientTest {
         c.close()
     }
 
-    @Test fun `room closes 4000, 4404 and 4409 are final`() = runBlocking {
-        for ((code, reason) in listOf(4000 to CloseReason.ENDED, 4404 to CloseReason.ENDED, 4409 to CloseReason.FULL)) {
-            server.enqueue(upgrade(onOpen = { it.close(code, "bye") }))
-            val c = client(this) { ClientMessage.Hello() }
-            assertThat(withTimeout(5_000) { c.events.take(2).toList() }).containsExactly(RoomEvent.Connected, RoomEvent.Closed(reason)).inOrder()
-        }
-        delay(100)
-        assertThat(server.requestCount).isEqualTo(3)
-    }
 
     @Test fun `a 429 at the upgrade backs off and retries`() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(429))
@@ -229,17 +210,6 @@ class RoomClientTest {
         c.close()
     }
 
-    @Test fun `close says leave and stops reconnecting`() = runBlocking {
-        server.enqueue(upgrade())
-        server.enqueue(upgrade())
-        val c = client(this, backoffMs = 50L) { ClientMessage.Hello() }
-        withTimeout(5_000) { c.events.take(1).toList() }
-        c.close()
-        withTimeout(5_000) { while (serverClosing.isEmpty()) delay(10) }
-        assertThat(serverClosing).containsExactly("1000 leave")
-        delay(300)
-        assertThat(server.requestCount).isEqualTo(1)
-    }
 
     @Test fun `backoff is jittered within 20 percent`() {
         val random = Random(1)

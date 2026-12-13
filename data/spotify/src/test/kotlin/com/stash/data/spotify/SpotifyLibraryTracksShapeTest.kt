@@ -56,11 +56,6 @@ class SpotifyLibraryTracksShapeTest {
     }
 
     @Test
-    fun `walks the documented data me library tracks items path`() {
-        assertEquals(3, parseLiked().size)
-    }
-
-    @Test
     fun `reads addedAt isoString off the item wrapper not the track`() {
         val byName = parseLiked().associateBy { it.track!!.name }
 

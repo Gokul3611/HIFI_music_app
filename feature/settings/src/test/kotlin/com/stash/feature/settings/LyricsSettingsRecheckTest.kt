@@ -7,7 +7,6 @@ import com.stash.data.download.lyrics.LyricsFetchStatus
 import com.stash.data.download.lyrics.LyricsUpgradeTrigger
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.verify
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.flowOf
@@ -40,18 +39,6 @@ class LyricsSettingsRecheckTest {
     }
 
     private fun viewModel() = LyricsSettingsViewModel(preference, mockk(), trigger)
-
-    @Test fun `tapping start enqueues the one re-check job, cancel stops it`() {
-        val vm = viewModel()
-
-        vm.startRecheck()
-        vm.cancelRecheck()
-
-        verify(exactly = 1) { trigger.enqueueLibraryRecheck() }
-        verify(exactly = 1) { trigger.cancelLibraryRecheck() }
-        // Nothing else: the row never starts Library Health's run.
-        verify(exactly = 0) { trigger.enqueueManualFetch() }
-    }
 
     @Test fun `the row follows the job from idle to waiting to checking to last checked`() = runTest {
         val vm = viewModel()

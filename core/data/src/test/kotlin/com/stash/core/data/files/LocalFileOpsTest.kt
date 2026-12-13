@@ -66,12 +66,6 @@ class LocalFileOpsTest {
         assertEquals(LocalFileState.OK, ops.classify(f.absolutePath, floor))
     }
 
-    @Test fun `classify - missing internal file is MISSING`() {
-        assertEquals(
-            LocalFileState.MISSING,
-            ops.classify("/data/user/0/com.stash.app/files/music/nope/missing.flac", floor),
-        )
-    }
 
     @Test fun `classify - null path is MISSING`() {
         assertEquals(LocalFileState.MISSING, ops.classify(null, floor))

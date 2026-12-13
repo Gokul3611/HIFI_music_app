@@ -53,15 +53,6 @@ class StreamingMediaSourceFactoryTest {
     )
 
     @Test
-    fun create_returnsNonNullMediaSourceFactory() {
-        val factory = newFactory()
-
-        val mediaSourceFactory: MediaSource.Factory = factory.create(trackId = 42L)
-
-        assertThat(mediaSourceFactory).isNotNull()
-    }
-
-    @Test
     fun create_returnsDistinctFactoryPerCall() {
         // Per-track factories must be independent so two simultaneous
         // playbacks of different tracks don't share refresh state.

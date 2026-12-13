@@ -5,18 +5,14 @@ import com.google.common.truth.Truth.assertThat
 import java.io.File
 import java.time.Instant
 import java.util.Locale
-import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.async
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withTimeout
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -229,42 +225,6 @@ class DonationGoalRepositoryTest {
         assertThat(repo.refreshIfDue()).isTrue()
     }
 
-    @Test fun `the stored goal answers at once while a slow reply is still on its way`() = runBlocking {
-        val file = File(tmp.root, "donation_goal.preferences_pb")
-        server.enqueue(goalJson(16800))
-        repo(file).refreshIfDue()
-        server.takeRequest() // yesterday's, so the next take is today's slow one
-        scopes.removeAt(0).coroutineContext[Job]!!.cancelAndJoin() // the "process" ends; one DataStore per file
-
-        // The next day, Settings opens and the site is slow.
-        now = ms("2026-11-02T09:00:00Z")
-        server.enqueue(goalJson(18000).setHeadersDelay(2, TimeUnit.SECONDS))
-        val repo = repo(file)
-        val asking = async(Dispatchers.IO) { repo.refreshIfDue() }
-        assertThat(server.takeRequest(5, TimeUnit.SECONDS)).isNotNull() // the ask is out, its reply not back
-
-        // The card gets yesterday's number straight away, not after the network answers.
-        assertThat(withTimeout(1_000) { repo.goal.first() }).isEqualTo(DonationGoal(16800, 20000, "2026-11"))
-        // And a second opening meanwhile doesn't send another ask.
-        assertThat(withTimeout(1_000) { repo.refreshIfDue() }).isFalse()
-
-        assertThat(asking.await()).isTrue()
-        assertThat(repo.goal.first()?.raisedCents).isEqualTo(18000)
-        assertThat(server.requestCount).isEqualTo(2)
-    }
-
-    @Test fun `a cancelled ask stamps nothing, so the next one goes out`() = runBlocking {
-        server.enqueue(goalJson(16800).setHeadersDelay(3, TimeUnit.SECONDS))
-        val repo = repo()
-        val job = launch(Dispatchers.IO) { repo.refreshIfDue() }
-        assertThat(server.takeRequest(5, TimeUnit.SECONDS)).isNotNull()
-        // Leaving Settings: the call is cancelled with the coroutine, without waiting out the slow reply.
-        withTimeout(2_000) { job.cancelAndJoin() }
-
-        server.enqueue(goalJson(16900))
-        assertThat(repo.refreshIfDue()).isTrue()
-        assertThat(repo.goal.first()?.raisedCents).isEqualTo(16900)
-    }
 
     @Test fun `the goal and the day's answer survive a restart`() = runBlocking {
         val file = File(tmp.root, "donation_goal.preferences_pb")

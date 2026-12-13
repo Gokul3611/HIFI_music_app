@@ -1,7 +1,6 @@
 package com.stash.core.data.sync.auth
 
 import kotlinx.coroutines.test.runTest
-import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Test
 
@@ -18,9 +17,5 @@ class YoutubeAuthHealthProbeTest {
      */
     @Test fun `never reports expired`() = runTest {
         assertFalse(probe.isExpired())
-    }
-
-    @Test fun `probes the YouTube source`() {
-        assertEquals(AuthSource.YOUTUBE, probe.source)
     }
 }

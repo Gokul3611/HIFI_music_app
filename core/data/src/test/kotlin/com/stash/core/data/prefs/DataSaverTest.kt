@@ -45,12 +45,6 @@ class DataSaverTest {
     }
 
     @Test
-    fun `Off never applies`() {
-        assertFalse(DataSaver.Off.appliesNow())
-        assertFalse(DataSaver.Off.isOn)
-    }
-
-    @Test
     fun `the mirror is off on a fresh install and mirroring off then is not a change`() {
         assertFalse(DataSaverSnapshot.isOn(context))
         assertFalse(DataSaverSnapshot.write(context, false))

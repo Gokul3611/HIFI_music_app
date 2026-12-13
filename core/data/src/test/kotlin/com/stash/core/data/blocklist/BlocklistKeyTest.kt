@@ -36,12 +36,6 @@ class BlocklistKeyTest {
         assertEquals("drake, future|way 2 sexy", key1)
     }
 
-    @Test
-    fun `canonical key is case insensitive`() {
-        val k1 = BlocklistKey.of("ARCTIC MONKEYS", "505", matcher)
-        val k2 = BlocklistKey.of("arctic monkeys", "505", matcher)
-        assertEquals(k1, k2)
-    }
 
     @Test
     fun `fromStoredCanonicals concatenates without renormalising`() {

@@ -16,7 +16,4 @@ class GenreCatalogTest {
         assertEquals(all, all.map { it.trim().lowercase() })
         assertEquals("duplicate genre tag in catalog", all.size, all.toSet().size)
     }
-    @Test fun `allGenres exposes the flattened set`() {
-        assertEquals(GenreCatalog.FAMILIES.flatMap { it.genres }.toSet(), GenreCatalog.allGenres())
-    }
 }

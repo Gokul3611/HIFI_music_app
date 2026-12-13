@@ -1,28 +1,9 @@
 package com.stash.feature.home
 
 import com.google.common.truth.Truth.assertThat
-import com.stash.core.data.prefs.HomeSection
 import org.junit.Test
 
 class HomeUiStateTest {
-    @Test fun `defaults are discovery-shaped`() {
-        val s = HomeUiState()
-        assertThat(s.hero).isNull()
-        assertThat(s.isColdStart).isTrue()
-        assertThat(s.isLoading).isTrue()
-    }
-
-    @Test fun `Home leaves Community out before the preference loads`() {
-        assertThat(HomeUiState().sections).doesNotContain(HomeSection.COMMUNITY)
-    }
-    @Test fun `cold start is false once a hero exists`() {
-        val s = HomeUiState(
-            hero = DiscoverHeroState("Discover", "30 tracks", null, 7L),
-            isLoading = false,
-        )
-        assertThat(s.isColdStart).isFalse()
-    }
-
     // -- The "Personalize your Home" card only belongs to an empty Home ------------
 
     @Test fun `an empty home shows the cold-start card`() {

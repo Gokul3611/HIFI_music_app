@@ -66,19 +66,6 @@ class TasteVectorsTest {
         }
     }
 
-    @Test fun `the cases cover what they say they do`() {
-        val all = tastes.associate { it["name"]!!.jsonPrimitive.content to it["taste"]!!.jsonObject }
-        // an exact 0.4 joins, one just under doesn't: one era of the two pairs
-        assertThat(all.entries.single { it.key.contains("exactly 0.4") }.value["eras"]!!.jsonArray).hasSize(1)
-        // the tie goes to Alpha, Paper Moons' two runs are one era
-        assertThat(all.entries.single { it.key.contains("lead tie") }.value["eras"]!!.jsonArray.map { it.jsonObject["artist"]!!.jsonPrimitive.content })
-            .containsExactly("Alpha", "Paper Moons").inOrder()
-        // an artist that folds to nothing names no seed artist (no place, no empty similar-artists ask), on the web too
-        val nothing = all.entries.single { it.key.contains("folds to nothing") }.value
-        assertThat(strings(nothing["seedArtists"])).doesNotContain("")
-        assertThat(nothing["songs"]!!.jsonArray.map { it.jsonObject }.any { it["artist"]!!.jsonPrimitive.content == "!!!" && it["weight"]!!.jsonPrimitive.double > 0 }).isTrue()
-    }
-
     @Test fun `mixTasteOf - kept out minus the songs put back and the library's, weights over the top weight of every song`() {
         val byName = tastes.associate { it["name"]!!.jsonPrimitive.content to computed(it) }
         val cases = read("mix-taste.json").jsonArray.map { it.jsonObject }

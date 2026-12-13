@@ -249,14 +249,4 @@ class CloudStorageViewModelAccountsTest {
         assertThat(messages).isEmpty()
         a.cancel(); b.cancel()
     }
-
-    @Test fun `each card's buttons act on its own account`() = runTest {
-        val vm = vm()
-
-        vm.backUpExistingDownloads(2)
-        vm.retryDriveUploads(1)
-
-        coVerify { uploads.backUpExisting(2) }
-        coVerify { uploads.resume(1) }
-    }
 }

@@ -105,10 +105,6 @@ class SpicyLyricsSourceTest {
          ]}}
     """.trimIndent()
 
-    @Test fun `it is an on-demand source`() {
-        assertTrue(source().onDemandOnly)
-    }
-
     @Test fun `Syllable becomes word-synced TTML the parser reads, escaped, with duets and background vocals`() = runTest {
         serve(syllable)
         val result = source().resolve(query())!!

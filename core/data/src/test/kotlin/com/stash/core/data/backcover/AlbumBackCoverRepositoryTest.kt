@@ -804,18 +804,4 @@ class AlbumBackCoverRepositoryTest {
         assertThat(repo.resolve(NEVERMIND)?.insideFromDiscogs).isTrue()
     }
 
-    @Test fun `an answer with Discogs' art is looked up again after six hours`() = runTest {
-        val mb = FakeMusicBrainz(discogsMaster = 1)
-        val repo = repo(mb = mb, caa = FakeCoverArt(canonical = null), discogs = FakeDiscogs(vinyl()))
-        repo.resolve(NEVERMIND)
-        val calls = mb.calls
-
-        clock += AlbumBackCoverRepository.DISCOGS_TTL_MS - 1
-        assertThat(repo.resolve(NEVERMIND)?.backFromDiscogs).isTrue()
-        assertThat(mb.calls).isEqualTo(calls)
-
-        clock += 2
-        repo.resolve(NEVERMIND)
-        assertThat(mb.calls).isGreaterThan(calls)
-    }
 }

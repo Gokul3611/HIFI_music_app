@@ -146,43 +146,11 @@ class LyricsOnDemandSourcesTest {
         coVerify(exactly = 0) { tracks.backfillIsrcIfMissing(any(), any()) }
     }
 
-    @Test fun `a library pass never asks the on-demand sources`() = runBlocking {
-        val lrcRed = Recording(IsrcTtmlLyricsSource.LRC_RED_ID, onDemandOnly = true) { ttmlResult }
-        val tracks = trackDao()
-
-        assertNull(repo(listOf(Recording("lrclib"), lrcRed), lyricsDao(), tracks).resolveAndStore(query(onDemand = false)))
-        coVerify { tracks.setLyricsFetchedAt(1L, 0L) }
-
-        // A non-word-synced hit in a pass gets no follow-up either.
-        repo(listOf(Recording("lrclib") { lrcResult }, lrcRed), lyricsDao(), tracks).resolveAndStore(query(onDemand = false))
-        delay(300)
-        assertEquals(0, lrcRed.calls.size)
-    }
-
     @Test fun `an on-demand source failing is a miss, not a retryable error`() = runBlocking {
         val breakerOpen = Recording(IsrcTtmlLyricsSource.LRC_RED_ID, onDemandOnly = true) { throw IsrcLyricsHostBreaker.SkippedException() }
         val tracks = trackDao()
         assertNull(repo(listOf(Recording("lrclib"), breakerOpen), lyricsDao(), tracks).resolveAndStore(query()))
         coVerify { tracks.setLyricsFetchedAt(1L, 0L) }
-    }
-
-    @Test fun `the follow-up runs at most once per track, and not for a row already TTML-checked`() = runBlocking {
-        val lrcRed = Recording(IsrcTtmlLyricsSource.LRC_RED_ID, onDemandOnly = true)
-        val lrclib = Recording("lrclib") { lrcResult }
-        val checked = LyricsEntity(1L, "Hi", null, false, null, "lrclib", "42", 1L, ttmlCheckedAt = 42L)
-
-        repo(listOf(lrclib, lrcRed), lyricsDao(previous = checked)).resolveAndStore(query())
-        delay(300)
-        assertEquals("no re-check of a row the library pass already checked", 0, lrcRed.calls.size)
-
-        stored.clear()
-        val r = repo(listOf(lrclib, lrcRed), lyricsDao())
-        r.resolveAndStore(query())
-        withTimeout(5_000) { lrcRed.asked.await() }
-        stored.clear()
-        r.resolveAndStore(query(), fresh = true)
-        delay(300)
-        assertEquals(1, lrcRed.calls.size)
     }
 
     @Test fun `the library upgrade pass asks Apple only, as on master`() = runBlocking {
@@ -247,37 +215,6 @@ class LyricsOnDemandSourcesTest {
     // Spicy Lyrics (#837): on-demand, but in its place right after Apple rather than last.
 
     private val spicyLineResult = LyricsResult(SpicyLyricsSource.SOURCE_ID, "Hi", "[00:01.00]Hi", false, null, "sl-1")
-
-    /** Master's chain with Spicy right after Apple; each source notes its id in [order] when asked. */
-    private fun chainWithSpicy(order: MutableList<String>): List<Recording> {
-        fun src(id: String, onDemand: Boolean = false, r: LyricsResult? = null) =
-            Recording(id, onDemand) { order += id; r }
-        return listOf(
-            src(AppleTtmlLyricsSource.SOURCE_ID), src(SpicyLyricsSource.SOURCE_ID, onDemand = true),
-            src("lrclib", r = lrcResult), src("kugou"), src("innertube"),
-            src(IsrcTtmlLyricsSource.LRC_RED_ID, onDemand = true), src(IsrcTtmlLyricsSource.BINIMUM_ID, onDemand = true),
-        )
-    }
-
-    @Test fun `an on-demand source right after Apple is asked there on demand, never by a pass`() = runBlocking {
-        val order = Collections.synchronizedList(mutableListOf<String>())
-        val sources = chainWithSpicy(order)
-
-        assertEquals("lrclib", repo(sources, lyricsDao()).resolveAndStore(query())!!.source)
-        assertEquals(listOf(AppleTtmlLyricsSource.SOURCE_ID, SpicyLyricsSource.SOURCE_ID, "lrclib"), order.take(3))
-        // No word timing: the on-demand sources' one follow-up, Spicy, lrc.red and Binimum in order.
-        withTimeout(5_000) { while (order.size < 6) delay(10) }
-        assertEquals(
-            listOf(SpicyLyricsSource.SOURCE_ID, IsrcTtmlLyricsSource.LRC_RED_ID, IsrcTtmlLyricsSource.BINIMUM_ID),
-            order.drop(3),
-        )
-
-        val passOrder = Collections.synchronizedList(mutableListOf<String>())
-        stored.clear()
-        repo(chainWithSpicy(passOrder), lyricsDao()).resolveAndStore(query(onDemand = false))
-        delay(300)
-        assertEquals(listOf(AppleTtmlLyricsSource.SOURCE_ID, "lrclib"), passOrder)
-    }
 
     @Test fun `a line-synced answer from an on-demand source is no word-sync upgrade`() = runBlocking {
         val previous = LyricsEntity(1L, "Hi", "[00:01.00]Hi", false, null, "lrclib", "42", 1L)

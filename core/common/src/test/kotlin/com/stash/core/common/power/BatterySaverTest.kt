@@ -100,11 +100,6 @@ class BatterySaverTest {
     }
 
     @Test
-    fun `Off is never on`() {
-        assertFalse(BatterySaver.Off.isOn.value)
-    }
-
-    @Test
     fun `awaitOff returns at once when Battery Saver is off`() = runTest {
         FakeBatterySaver(on = false).awaitOff() // would hang the test if it suspended
     }

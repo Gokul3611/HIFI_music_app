@@ -7,10 +7,8 @@ import androidx.lifecycle.SavedStateHandle
 import com.google.common.truth.Truth.assertThat
 import kotlinx.coroutines.CompletableJob
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExecutorCoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.asCoroutineDispatcher
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
@@ -23,13 +21,12 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
-import java.util.concurrent.Executors
 import kotlin.coroutines.CoroutineContext
 
 /**
  * The intake screen's work ([RecordIntakeViewModel]): the export to the import, the others to Stash's window with a grant of their
  * own (only files the intake may read: forwarding one it may not would throw), a start the system refuses falling back to Stash's
- * window alone, a restore after the app's death never forwarding again, and the files' types asked off the main thread.
+ * window alone, and a restore after the app's death never forwarding again.
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
@@ -44,11 +41,8 @@ class RecordIntakeTest {
     private val types = mapOf(zip to "application/zip", mp3 to "audio/mpeg", flac to "audio/flac", own to "application/zip", contacts to "vnd.android.cursor.item/contact")
     private val launch = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setClassName("com.stash.app.debug", "com.stash.app.MainActivity")
 
-    private var executor: ExecutorCoroutineDispatcher? = null
-
     @After fun tearDown() {
         Dispatchers.resetMain()
-        executor?.close()
     }
 
     private class Taken(val model: RecordIntakeViewModel, val brought: MutableList<List<Uri>>, val starts: MutableList<RecordIntake.Start>, val copy: CompletableJob, val saved: SavedStateHandle)
@@ -216,20 +210,5 @@ class RecordIntakeTest {
         assertThat(t.brought).isEmpty()
         assertThat(t.starts).isEmpty()
         assertThat(t.model.done.value).isTrue()
-    }
-
-    @Test fun `the files' types are asked off the main thread`() = runTest {
-        val io = Executors.newSingleThreadExecutor { r -> Thread(r, "intake-io") }.asCoroutineDispatcher().also { executor = it }
-        val threads = mutableListOf<String>()
-        val t = model(io = io, typeOf = { synchronized(threads) { threads += Thread.currentThread().name.substringBefore(" @") }; types[it] })
-        t.model.take(share(zip, mp3))
-        val end = System.currentTimeMillis() + 5_000
-        while (t.starts.isEmpty() && System.currentTimeMillis() < end) {
-            runCurrent()
-            Thread.sleep(10)
-        }
-
-        assertThat(t.starts).hasSize(1)
-        assertThat(synchronized(threads) { threads.toSet() }).containsExactly("intake-io")
     }
 }

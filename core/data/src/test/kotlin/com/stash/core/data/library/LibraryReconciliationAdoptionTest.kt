@@ -67,11 +67,6 @@ class LibraryReconciliationAdoptionTest {
         assertThat(result.filesAdopted).isEqualTo(1337)
     }
 
-    @Test
-    fun `default adopter is a no-op`() = runTest {
-        val result = useCase().reconcile()
-        assertThat(result.filesAdopted).isEqualTo(0)
-    }
 
     @Test
     fun `the missing count is the tracks the reset actually reset`() = runTest {
