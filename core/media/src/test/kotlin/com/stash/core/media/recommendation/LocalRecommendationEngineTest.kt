@@ -267,4 +267,56 @@ class LocalRecommendationEngineTest {
 
         assertThat(recs).containsExactly(otherTrack)
     }
+
+    @Test
+    fun `play-fatigue recency penalty demotes tracks played less than two hours ago`() {
+        val now = 10_000_000_000L
+        val seed = track(1L, "Seed Track", "Same Artist", "Album X")
+        val justPlayed = track(2L, "Just Played", "Same Artist", "Album X")
+        val olderTrack = track(3L, "Fresh Track", "Same Artist", "Album X")
+
+        val context = LocalRecommendationContext(
+            trackLastPlayedMs = mapOf(
+                justPlayed.id to (now - 20L * 60 * 1000),
+                olderTrack.id to (now - 14L * 24 * 60 * 60 * 1000),
+            ),
+            nowMs = now,
+        )
+
+        val recs = engine.findSimilarTracksWithContext(
+            seed = seed,
+            pool = listOf(justPlayed, olderTrack),
+            context = context,
+            strict = true,
+        )
+
+        assertThat(recs.first()).isEqualTo(olderTrack)
+    }
+
+    @Test
+    fun `artist-level skip rate demotes heavily skipped artists`() {
+        val seed = track(1L, "Seed Track", "Anchor Artist")
+        val skippedArtistTrack = track(2L, "Track A", "Skipped Artist")
+        val cleanArtistTrack = track(3L, "Track B", "Good Artist")
+
+        val context = LocalRecommendationContext(
+            coPlaylistTrackIds = mapOf(
+                skippedArtistTrack.id to 1,
+                cleanArtistTrack.id to 1,
+            ),
+            artistSkipRates = mapOf(
+                "skipped artist" to 0.8f,
+                "good artist" to 0.05f,
+            ),
+        )
+
+        val recs = engine.findSimilarTracksWithContext(
+            seed = seed,
+            pool = listOf(skippedArtistTrack, cleanArtistTrack),
+            context = context,
+            strict = true,
+        )
+
+        assertThat(recs.first()).isEqualTo(cleanArtistTrack)
+    }
 }

@@ -139,4 +139,65 @@ class RadioStationGeneratorSongTest {
         assertTrue("second batch contains tracks from ytContinuation page 2",
             second.any { it.youtubeId?.startsWith("p2_") == true })
     }
+
+    @Test fun `rrf consensus boosts tracks appearing in both upNext and related`() = runTest {
+        val shared = com.stash.data.ytmusic.model.TrackSummary("vidShared", "Shared Hit", "Artist S", null, 200.0, null)
+        val onlyUpNext = com.stash.data.ytmusic.model.TrackSummary("vidUpOnly", "UpNext Only", "Artist U", null, 200.0, null)
+        val onlyRelated = com.stash.data.ytmusic.model.TrackSummary("vidRelOnly", "Related Only", "Artist R", null, 200.0, null)
+
+        coEvery { yt.getUpNextRadio("seedVid", any(), null) } returns
+            com.stash.data.ytmusic.model.UpNextRadioPage(listOf(onlyUpNext, shared), continuation = null)
+        coEvery { yt.getRelatedSongs("seedVid") } returns listOf(shared, onlyRelated)
+        coEvery { lastFm.getSimilarTracks(any(), any(), any()) } returns Result.success(emptyList())
+        coEvery { lastFm.getArtistTopTracks(any(), any()) } returns Result.success(emptyList())
+
+        val (session, _) = gen().start(RadioSeed.Song("Seed", "Seed Artist", ytVideoId = "seedVid"))
+        val sharedWeight = session.ordered.first { it.videoId == "vidShared" }.weight
+        val upOnlyWeight = session.ordered.first { it.videoId == "vidUpOnly" }.weight
+        assertTrue("shared weight $sharedWeight should exceed single-source $upOnlyWeight", sharedWeight > upOnlyWeight)
+    }
+
+    @Test fun `recordEarlySkip decays penalty and prunes artist after two early skips`() = runTest {
+        val tracks = listOf(
+            com.stash.data.ytmusic.model.TrackSummary("b1", "B Song 1", "Bad Artist", null, 180.0, null),
+            com.stash.data.ytmusic.model.TrackSummary("b2", "B Song 2", "Bad Artist", null, 180.0, null),
+            com.stash.data.ytmusic.model.TrackSummary("g1", "G Song 1", "Good Artist 1", null, 180.0, null),
+            com.stash.data.ytmusic.model.TrackSummary("g2", "G Song 2", "Good Artist 2", null, 180.0, null),
+        )
+        coEvery { yt.getUpNextRadio("seedVid", any(), null) } returns
+            com.stash.data.ytmusic.model.UpNextRadioPage(tracks, continuation = null)
+        coEvery { yt.getRelatedSongs("seedVid") } returns emptyList()
+        coEvery { lastFm.getSimilarTracks(any(), any(), any()) } returns Result.success(emptyList())
+        coEvery { lastFm.getArtistTopTracks(any(), any()) } returns Result.success(emptyList())
+
+        val session = RadioSession(
+            seed = RadioSeed.Song("Seed", "Seed Artist", ytVideoId = "seedVid"),
+            ordered = tracks.map { RadioCandidate(it.artist, it.title, it.videoId, 1.0f) }.toMutableList(),
+            played = mutableSetOf(),
+        )
+        session.recordEarlySkip("Bad Artist", "B Song 0", "b0")
+        assertTrue("first skip keeps unemitted until 2nd skip", session.ordered.any { it.artist == "Bad Artist" })
+        session.recordEarlySkip("Bad Artist", "B Song 1", "b1")
+        assertTrue("second early skip prunes remaining tracks by Bad Artist",
+            session.ordered.none { it.artist == "Bad Artist" })
+    }
+
+    @Test fun `initialExcludeKeys prevents re-queueing tracks played right before radio started`() = runTest {
+        val page1 = listOf(
+            com.stash.data.ytmusic.model.TrackSummary("alreadyPlayed", "Recent Song", "Artist A", null, 180.0, null),
+            com.stash.data.ytmusic.model.TrackSummary("freshVid", "Fresh Song", "Artist B", null, 180.0, null),
+        )
+        coEvery { yt.getUpNextRadio("seedVid", any(), null) } returns
+            com.stash.data.ytmusic.model.UpNextRadioPage(page1, continuation = null)
+        coEvery { yt.getRelatedSongs("seedVid") } returns emptyList()
+        coEvery { lastFm.getSimilarTracks(any(), any(), any()) } returns Result.success(emptyList())
+        coEvery { lastFm.getArtistTopTracks(any(), any()) } returns Result.success(emptyList())
+
+        val (_, batch) = gen().start(
+            seed = RadioSeed.Song("Seed", "Seed Artist", ytVideoId = "seedVid"),
+            initialExcludeKeys = setOf("vid:alreadyPlayed"),
+        )
+        assertTrue(batch.none { it.youtubeId == "alreadyPlayed" })
+        assertTrue(batch.any { it.youtubeId == "freshVid" })
+    }
 }

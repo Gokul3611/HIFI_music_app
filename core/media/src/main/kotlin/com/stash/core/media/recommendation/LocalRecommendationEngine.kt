@@ -22,6 +22,10 @@ data class LocalRecommendationContext(
     val candidateGenres: Map<String, Map<String, Float>> = emptyMap(),
     val skipRates: Map<Long, Float> = emptyMap(),
     val completionRates: Map<Long, Float> = emptyMap(),
+    val recentlyPlayedIds: Set<Long> = emptySet(),
+    val artistSkipRates: Map<String, Float> = emptyMap(),
+    val trackLastPlayedMs: Map<Long, Long> = emptyMap(),
+    val nowMs: Long = 0L,
 )
 
 /**
@@ -115,11 +119,13 @@ class LocalRecommendationEngine @Inject constructor() {
         if (pool.isEmpty() || limit <= 0) return emptyList()
 
         val seedProfile = profileOf(seed)
+        val combinedExclude = if (context.recentlyPlayedIds.isEmpty()) excludeIds
+            else excludeIds + context.recentlyPlayedIds
 
         val scored = pool.asSequence()
             .filter { candidate ->
                 candidate.id != seed.id &&
-                    candidate.id !in excludeIds &&
+                    candidate.id !in combinedExclude &&
                     !candidate.title.equals(seed.title, ignoreCase = true)
             }
             .map { candidate ->
@@ -131,8 +137,9 @@ class LocalRecommendationEngine @Inject constructor() {
                     requireCoreAffinity = strict,
                 )
             }
-            // Disqualify strong incompatibilities (negative or zero total score)
-            .filter { it.second > 0.0 }
+            .filter { (candProfile, score) ->
+                candProfile.normalizedTitle != seedProfile.normalizedTitle && score > 0.0
+            }
             .sortedByDescending { it.second }
             .toList()
 
@@ -145,12 +152,64 @@ class LocalRecommendationEngine @Inject constructor() {
         // Never fall back to random unrelated tracks in strict mode (autoplay fallback)
         if (selected.isEmpty() && !strict) {
             return pool
-                .filter { it.id != seed.id && it.id !in excludeIds }
+                .filter { it.id != seed.id && it.id !in combinedExclude }
                 .shuffled()
                 .take(limit)
         }
 
         return selected
+    }
+
+    /**
+     * Multi-seed session-aware ranking using exponential recency decay (0.65^i).
+     * [recentSeeds] should be ordered most-recent first (index 0 = current track).
+     */
+    fun findSimilarTracksForSession(
+        recentSeeds: List<Track>,
+        pool: List<Track>,
+        context: LocalRecommendationContext,
+        excludeIds: Set<Long> = emptySet(),
+        limit: Int = 5,
+        strict: Boolean = true,
+    ): List<Track> {
+        if (recentSeeds.isEmpty() || pool.isEmpty() || limit <= 0) return emptyList()
+        if (recentSeeds.size == 1) {
+            return findSimilarTracksWithContext(recentSeeds.first(), pool, context, excludeIds, limit, strict)
+        }
+        val activeSeeds = recentSeeds.take(MAX_SESSION_SEEDS).map { profileOf(it) }
+        val primarySeed = activeSeeds.first()
+        val combinedExclude = excludeIds + context.recentlyPlayedIds + activeSeeds.map { it.track.id }
+        val seedTitles = activeSeeds.map { it.normalizedTitle }.toSet()
+
+        val scored = pool.asSequence()
+            .filter { it.id !in combinedExclude }
+            .mapNotNull { candidate ->
+                val candProfile = profileOf(candidate)
+                if (candProfile.normalizedTitle in seedTitles) return@mapNotNull null
+                var totalWeight = 0.0
+                var weightedScore = 0.0
+                var decay = 1.0
+                for (seedProfile in activeSeeds) {
+                    val s = scorePair(seedProfile, candProfile, context, requireCoreAffinity = strict)
+                    if (s > 0.0) {
+                        weightedScore += s * decay
+                    } else if (strict && seedProfile === primarySeed) {
+                        return@mapNotNull null
+                    }
+                    totalWeight += decay
+                    decay *= SESSION_DECAY
+                }
+                val finalScore = if (totalWeight > 0.0) weightedScore / totalWeight else 0.0
+                if (finalScore <= 0.0) null else candProfile to finalScore
+            }
+            .sortedByDescending { it.second }
+            .toList()
+
+        return selectDiverseTop(
+            scored = scored,
+            seedNormalizedTitle = primarySeed.normalizedTitle,
+            limit = limit,
+        )
     }
 
     /**
@@ -345,16 +404,34 @@ class LocalRecommendationEngine @Inject constructor() {
         ) {
             score += 18.0
         }
-        score += (candidate.track.playCount * 0.5).coerceAtMost(12.0)
+        score += (candidate.track.playCount * 0.5).coerceAtMost(8.0)
 
-        // 7b. Completion-rate boost (+12 max) & heavy skip-rate penalty (-50 when skipRate >= 0.5)
+        // 7b. Completion-rate boost (+12 max), smoothed track skip penalty, & artist skip penalty
         val completionRate = context.completionRates[candidate.track.id]
         if (completionRate != null && completionRate > 0f) {
             score += completionRate.coerceIn(0f, 1f) * 12.0
         }
         val skipRate = context.skipRates[candidate.track.id]
-        if (skipRate != null && skipRate >= 0.5f) {
-            score -= 50.0
+        if (skipRate != null && skipRate > 0.15f) {
+            score -= 55.0 * skipRate.coerceIn(0f, 1f)
+        }
+        val artistSkip = context.artistSkipRates[candidate.artistGenreKey]
+            ?: context.artistSkipRates[candidate.artistLower]
+        if (artistSkip != null && artistSkip > 0.2f) {
+            score -= 25.0 * artistSkip.coerceIn(0f, 1f)
+        }
+
+        // 7c. Play-fatigue / recency penalty (avoid repeating tracks just heard)
+        if (context.nowMs > 0L) {
+            val lastPlayed = context.trackLastPlayedMs[candidate.track.id] ?: candidate.track.lastPlayed ?: 0L
+            if (lastPlayed > 0L && context.nowMs > lastPlayed) {
+                val ageMs = context.nowMs - lastPlayed
+                when {
+                    ageMs < TWO_HOURS_MS -> score -= 45.0
+                    ageMs < ONE_DAY_MS -> score -= 20.0
+                    ageMs < SEVEN_DAYS_MS -> score -= 6.0
+                }
+            }
         }
 
         // Prefer canonical/original tracks over live/slowed/reverb/remix variants when seed is original
@@ -621,6 +698,11 @@ class LocalRecommendationEngine @Inject constructor() {
     private companion object {
         const val CHAIN_LOOKAHEAD_WINDOW = 60
         const val MAX_TRACKS_PER_ARTIST = 2
+        const val MAX_SESSION_SEEDS = 4
+        const val SESSION_DECAY = 0.65
+        const val TWO_HOURS_MS = 2L * 60 * 60 * 1000
+        const val ONE_DAY_MS = 24L * 60 * 60 * 1000
+        const val SEVEN_DAYS_MS = 7L * 24 * 60 * 60 * 1000
 
         val ARTIST_SPLIT_REGEX = Regex("(?i)\\b(feat\\.?|ft\\.?|with|featuring|vs\\.?|and)\\b")
         val NON_ALNUM_REGEX = Regex("[^a-z0-9\\s]")

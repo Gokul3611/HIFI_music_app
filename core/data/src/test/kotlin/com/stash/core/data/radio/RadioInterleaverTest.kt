@@ -62,4 +62,30 @@ class RadioInterleaverTest {
                 out[i].artist != out[i - 1].artist && out[i].artist != out[i - 2].artist)
         }
     }
+
+    @Test fun `normalizes featuring artist names into the same cooldown group`() {
+        val pool = listOf(
+            cand("A.R. Rahman", "Track 1", 1.0f),
+            cand("a.r. rahman feat. Chinmayi", "Track 2", 0.9f),
+            cand("Anirudh", "Track 3", 0.8f),
+            cand("Yuvan", "Track 4", 0.8f),
+        )
+        val out = RadioInterleaver.order(pool)
+        val primary = out.map { primaryArtistKey(it.artist) }
+        for (i in 1 until primary.size) {
+            assertTrue("normalized artist ${primary[i]} repeated back to back: $primary",
+                primary[i] != primary[i - 1])
+        }
+    }
+
+    @Test fun `orders each artist queue by descending weight`() {
+        val pool = listOf(
+            cand("Alpha", "weak", 0.2f),
+            cand("Alpha", "strong", 1.0f),
+            cand("Alpha", "mid", 0.6f),
+            cand("Beta", "b1", 0.5f),
+        )
+        val alphaTitles = RadioInterleaver.order(pool).filter { it.artist == "Alpha" }.map { it.title }
+        assertEquals(listOf("strong", "mid", "weak"), alphaTitles)
+    }
 }

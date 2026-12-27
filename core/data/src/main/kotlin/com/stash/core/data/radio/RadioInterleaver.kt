@@ -14,13 +14,23 @@ object RadioInterleaver {
 
     fun order(pool: List<RadioCandidate>): List<RadioCandidate> {
         if (pool.size <= 1) return pool
-        // Per-artist FIFO queues, and each artist's weight (candidates of one
-        // artist share a weight; take the max as the artist's frequency weight).
-        val queues = LinkedHashMap<String, ArrayDeque<RadioCandidate>>()
-        val weights = LinkedHashMap<String, Float>()
+        // Group by normalized primary artist so "A.R. Rahman feat. X" and "a.r. rahman"
+        // share cooldown and frequency weight; sort each artist's own queue by weight
+        // descending so the strongest track for that artist always plays first.
+        val grouped = LinkedHashMap<String, MutableList<RadioCandidate>>()
         for (c in pool) {
-            queues.getOrPut(c.artist) { ArrayDeque() }.addLast(c)
-            weights[c.artist] = maxOf(weights[c.artist] ?: 0f, c.weight)
+            val key = primaryArtistKey(c.artist).ifEmpty { c.artist.trim().lowercase() }
+            grouped.getOrPut(key) { ArrayList() }.add(c)
+        }
+        val queues = LinkedHashMap<String, ArrayDeque<RadioCandidate>>(grouped.size)
+        val weights = LinkedHashMap<String, Float>(grouped.size)
+        for ((artist, items) in grouped) {
+            items.sortByDescending { it.weight }
+            queues[artist] = ArrayDeque(items)
+            val maxW = items.first().weight
+            val meanW = items.sumOf { it.weight.toDouble() }.toFloat() / items.size
+            // Blended weight prevents one strong track from over-inflating 5 weak ones.
+            weights[artist] = 0.7f * maxW + 0.3f * meanW
         }
         val credit = HashMap<String, Float>().apply { queues.keys.forEach { this[it] = 0f } }
         val out = ArrayList<RadioCandidate>(pool.size)

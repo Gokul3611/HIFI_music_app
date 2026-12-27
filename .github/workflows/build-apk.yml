@@ -152,23 +152,24 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: github.ref == 'refs/heads/master'
         with:
-          tag_name: v0.9.141
-          name: "Music Hi-Fi v0.9.141"
+          tag_name: v0.9.142
+          name: "Music Hi-Fi v0.9.142"
           body: |
             <!-- stash-app
             Official update from Gokul (Developer). Safe to install!
-            - Smart Autoplay & Radio Upgrade | YouTube Music RDAMVM Up Next + Related Songs primary radio with Last.fm blending, regional script guardrails, variant deduplication, and multi-signal offline fallback (playlist co-membership, session co-play, tags, genres, skip penalties).
-            - Rust DSP Core & ESP32 Audio | Zero-alloc Rust audio DSP & PCM engine, pop-free 1.65V bias ramp, skip/flush chirp suppression, isolated ESP32 volume bar, and dual ARM ABI support.
-            - Cards Design System & Library Cleanup | Refreshed Cards UI across all feature modules and restored clean single Shuffle in Library.
+            - Production Autoplay Engine v2 | Reciprocal Rank Fusion (RRF) across YouTube Music Up Next, Related, and Last.fm; fixed InnerTube continuation paging; cross-page variant deduplication; live early-skip artist pruning and session pivot seeds.
+            - Smarter Offline Autoplay | Normalized base-title dedup, Laplace-smoothed track and artist skip penalties, play-fatigue recency decay, and multi-seed session scoring.
+            - Better Queue Diversity | Normalized primary artist cooldowns, descending weight ordering per artist, blended artist frequency weights, and earlier queue refill.
             -->
-            ### 🎵 Music Hi-Fi v0.9.141 - Official Release
+            ### 🎵 Music Hi-Fi v0.9.142 - Official Release
 
-            > **📢 Notice from Gokul:** This release brings a **YouTube Music & Spotify-grade Autoplay engine**, **Rust DSP Core**, **ESP32 audio upgrades**, and the **Cards design system**!
+            > **📢 Notice from Gokul:** This release upgrades the on-device Autoplay & Radio engine with Spotify/YouTube Music-grade ranking, live skip adaptation, and smoother variety — zero backend required!
 
             #### 🌟 Highlights & What's New:
-            - **📻 Upgraded Autoplay & Radio**: Online autoplay now uses YouTube Music's native `RDAMVM` Up Next radio and related tracks blended with Last.fm, with regional script guardrails (so Tamil stays Tamil and rock stays rock), variant deduplication, and artist cooldowns. Offline fallback uses playlist co-membership, session co-play, tags, genres, and skip-rate penalties.
-            - **🦀 Rust DSP Core & ESP32 Audio**: Native `stash-dsp` PCM/DSP engine, skip/flush chirp suppression, isolated ESP32 volume bar, and lockscreen MediaSession metadata fixes.
-            - **🎨 Cards Design System**: Consistent Cards styling across feature modules and clean single Shuffle in Library.
+            - **📻 Autoplay Engine v2 (RRF Fusion)**: Tracks recommended by multiple sources (YouTube Music `RDAMVM` Up Next, Related Songs, and Last.fm) now get a consensus boost via Reciprocal Rank Fusion, with balanced seed share so opening queues feel varied.
+            - **⏭️ Live Skip Feedback & Session Pivots**: Skipping two songs by an artist early immediately prunes their remaining tracks from the queue. Positively engaged songs become pivot seeds when continuations dry up.
+            - **🔁 Fixed Continuation Paging & Cross-Page Dedup**: InnerTube `/next` continuation calls now omit `videoId`/`playlistId`, preventing page-1 loops, and normalized keys persist across all pages to block duplicate live/remix/remaster variants.
+            - **📱 Smarter Offline Recommendations**: Added Laplace-smoothed track & artist skip penalties, play-fatigue recency decay, and multi-seed session scoring (`0.65^i` decay).
             - **🔄 Seamless In-App Updates**: Built with package identity `com.stash.app.debug` to update smoothly over your existing install without losing any library data.
 
             #### 📦 Download:

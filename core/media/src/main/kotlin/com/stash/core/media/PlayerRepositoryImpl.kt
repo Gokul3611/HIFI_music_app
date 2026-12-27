@@ -795,6 +795,23 @@ class PlayerRepositoryImpl @Inject constructor(
         // does (a tap on the last row of Up next): bring the next songs in first.
         if (queueWindow != null && windowNeedsSlide()) slideWindow()
         if (!controller.hasNextMediaItem()) return
+        // Live autoplay feedback: early skip (< 30s) demotes/prunes the artist;
+        // high completion (>= 80% or >= 90s) records a positive pivot signal.
+        val activeSession = radioSession
+        if (radioActive && activeSession != null) {
+            val currentIdx = controller.currentMediaItemIndex
+            val currentTrack = queueTrackAtTimelineIndex(controller, currentIdx)
+            if (currentTrack != null) {
+                val posMs = controller.currentPosition
+                val durMs = controller.duration.takeIf { it > 0L } ?: currentTrack.durationMs
+                when {
+                    posMs in 1L..EARLY_SKIP_FEEDBACK_MS ->
+                        activeSession.recordEarlySkip(currentTrack.artist, currentTrack.title, currentTrack.youtubeId)
+                    (durMs > 0L && posMs >= (durMs * 0.8).toLong()) || posMs >= POSITIVE_LISTEN_MS ->
+                        activeSession.recordPositivePlay(currentTrack.artist, currentTrack.title, currentTrack.youtubeId)
+                }
+            }
+        }
         val nextIndex = controller.nextMediaItemIndex
         val nextTrack = queueTrackAtTimelineIndex(controller, nextIndex)
         if (nextTrack != null) {
@@ -1598,8 +1615,20 @@ class PlayerRepositoryImpl @Inject constructor(
         val controller = ensureController() ?: return RadioStartResult.PlayerNotReady
         // A station is songs found online: Download mode plays only what is on the phone.
         if (!streamAllowed()) return RadioStartResult.DownloadMode
+        val songSeedForExclude = seed as? com.stash.core.data.radio.RadioSeed.Song
+        val seedIdentityForExclude = songSeedForExclude?.let { trackIdentity(it.title, it.artist) }
+        val excludeKeys = buildSet {
+            val recentTracks = currentQueueTracks.takeLast(20)
+            for (t in recentTracks) {
+                if (seedIdentityForExclude != null && trackIdentity(t.title, t.artist) == seedIdentityForExclude) continue
+                t.youtubeId?.takeIf { it.isNotBlank() }?.let { add("vid:$it") }
+                val primary = t.artist.trim().lowercase().split(Regex("""(?i)\s+(?:feat\.?|ft\.?|featuring|with)\s+|\s*[&;,/]\s*"""), limit = 2).first().trim()
+                val titleNorm = t.title.lowercase().replace(Regex("""[^\p{L}\p{N}\s]"""), " ").trim().replace(Regex("""\s+"""), " ")
+                if (primary.isNotEmpty() && titleNorm.isNotEmpty()) add("$primary|$titleNorm")
+            }
+        }
         val (session, generated) = runCatching {
-            radioGenerator.start(seed)
+            radioGenerator.start(seed, initialExcludeKeys = excludeKeys)
         }.getOrNull() ?: return RadioStartResult.NoStation
         if (generated.isEmpty()) return RadioStartResult.NoStation
         // Library ids before queueing: the generator's ids are videoId hashes with no row, so a
@@ -1815,16 +1844,33 @@ class PlayerRepositoryImpl @Inject constructor(
                 ?: emptyMap()
         }
 
-        // 5. Skip rates (60d window) & completion rates (60d window)
+        // 5. Laplace-smoothed skip rates (60d window), artist-level skip rates & completion rates
         val skipRates = HashMap<Long, Float>()
+        val artistSkips = HashMap<String, Int>()
+        val artistPlays = HashMap<String, Int>()
+        val trackArtistById = pool.associate {
+            it.id to com.stash.core.data.genre.ArtistGenreKey.of(it.artist).lowercase().ifEmpty { it.artist.trim().lowercase() }
+        }
         val statsWindowMs = now - 60L * 24 * 60 * 60 * 1000
         runCatching {
             val dao = trackSkipEventDao ?: return@runCatching
             val stats = dao.getSkipStatsSince(candidateIds, statsWindowMs)
             for (row in stats) {
+                val denom = maxOf(row.plays, row.skips) + 2f
                 if (row.skips > 0) {
-                    skipRates[row.trackId] = row.skips.toFloat() / maxOf(row.plays, 1).toFloat()
+                    skipRates[row.trackId] = row.skips.toFloat() / denom
                 }
+                val aKey = trackArtistById[row.trackId].orEmpty()
+                if (aKey.isNotEmpty()) {
+                    artistSkips[aKey] = (artistSkips[aKey] ?: 0) + row.skips
+                    artistPlays[aKey] = (artistPlays[aKey] ?: 0) + maxOf(row.plays, row.skips)
+                }
+            }
+        }
+        val artistSkipRates = HashMap<String, Float>()
+        for ((aKey, skips) in artistSkips) {
+            if (skips > 0) {
+                artistSkipRates[aKey] = skips.toFloat() / ((artistPlays[aKey] ?: skips) + 2f)
             }
         }
 
@@ -1839,6 +1885,11 @@ class PlayerRepositoryImpl @Inject constructor(
             }
         }
 
+        val trackLastPlayedMs = HashMap<Long, Long>(pool.size)
+        for (t in pool) {
+            t.lastPlayed?.let { if (it > 0L) trackLastPlayedMs[t.id] = it }
+        }
+
         return com.stash.core.media.recommendation.LocalRecommendationContext(
             coPlaylistTrackIds = coPlaylistCounts,
             adjacentPlaylistTrackIds = adjacentPlaylistIds,
@@ -1849,6 +1900,9 @@ class PlayerRepositoryImpl @Inject constructor(
             candidateGenres = candidateGenres,
             skipRates = skipRates,
             completionRates = completionRates,
+            artistSkipRates = artistSkipRates,
+            trackLastPlayedMs = trackLastPlayedMs,
+            nowMs = now,
         )
     }
 
@@ -4529,8 +4583,10 @@ class PlayerRepositoryImpl @Inject constructor(
         private const val POSITION_UPDATE_INTERVAL_MS = 250L
 
         /** Auto-grow fires once the remaining queue tail drops below this many tracks. */
-        private const val RADIO_GROW_THRESHOLD = 5
+        private const val RADIO_GROW_THRESHOLD = 6
         private const val LIBRARY_SHUFFLE_GROW_THRESHOLD = 5
+        private const val EARLY_SKIP_FEEDBACK_MS = 30_000L
+        private const val POSITIVE_LISTEN_MS = 90_000L
 
         /** Most steps one window slide or reshuffle takes before waiting for the next player event. */
         private const val MAX_SLIDE_PASSES = 20

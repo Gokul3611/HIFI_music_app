@@ -377,10 +377,13 @@ class InnerTubeClient @Inject constructor(
         val variant = InnerTubeVariant.WEB_REMIX
         val body = buildJsonObject {
             put("context", buildContext(variant))
-            if (videoId.isNotBlank()) put("videoId", videoId)
-            if (!playlistId.isNullOrBlank()) put("playlistId", playlistId)
-            if (!params.isNullOrBlank()) put("params", params)
-            if (!continuation.isNullOrBlank()) put("continuation", continuation)
+            if (!continuation.isNullOrBlank()) {
+                put("continuation", continuation)
+            } else {
+                if (videoId.isNotBlank()) put("videoId", videoId)
+                if (!playlistId.isNullOrBlank()) put("playlistId", playlistId)
+                if (!params.isNullOrBlank()) put("params", params)
+            }
         }
         executeRequest("$BASE_URL/next", body, null, variant)
     }
