@@ -97,4 +97,41 @@ class UpdateCheckWorkerRunTest {
 
         assertThat(notifications).hasSize(1)
     }
+
+    @Test
+    fun `an Apps Script style release uses notes for headline and normalizes tag without v prefix`() {
+        val apk = File(context.filesDir, "test-update.apk").apply { writeBytes(ByteArray(10)) }
+        File(context.filesDir, "update_test.json").writeText(
+            """
+            {"version":"0.9.124","apk_url":"${apk.toURI()}","notes":"Big shiny update for everyone."}
+            """.trimIndent(),
+        )
+
+        val result = run()
+
+        assertThat(result).isInstanceOf(ListenableWorker.Result.Success::class.java)
+        val posted = notifications.single()
+        assertThat(posted.extras.getString(Notification.EXTRA_TITLE)).isEqualTo("Music 0.9.124 is ready")
+        assertThat(posted.extras.getCharSequence(Notification.EXTRA_TEXT).toString())
+            .isEqualTo("Big shiny update for everyone.")
+        val prefs = context.getSharedPreferences(AppUpdater.PREFS, Context.MODE_PRIVATE)
+        assertThat(prefs.getString("available_tag", null)).isEqualTo("v0.9.124")
+        assertThat(prefs.getString("last_notified_version", null)).isEqualTo("v0.9.124")
+    }
+
+    @Test
+    fun `a non-primitive rollback field does not break the update check`() {
+        val apk = File(context.filesDir, "test-update.apk").apply { writeBytes(ByteArray(10)) }
+        File(context.filesDir, "update_test.json").writeText(
+            """
+            {"tag_name":"v0.9.125","rollback":{},"body":"Hello.","assets":[{"name":"Music.apk","size":10,"browser_download_url":"${apk.toURI()}"}]}
+            """.trimIndent(),
+        )
+
+        val result = run()
+
+        assertThat(result).isInstanceOf(ListenableWorker.Result.Success::class.java)
+        val prefs = context.getSharedPreferences(AppUpdater.PREFS, Context.MODE_PRIVATE)
+        assertThat(prefs.getString("available_tag", null)).isEqualTo("v0.9.125")
+    }
 }

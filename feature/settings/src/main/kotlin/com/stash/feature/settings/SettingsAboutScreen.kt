@@ -63,97 +63,150 @@ fun SettingsAboutScreen(
         // left with "Checking for updates…" and silence (#377) — so watch the
         // work and say what it concluded.
         var checking by remember { mutableStateOf(false) }
+        var pendingCheckId by remember { mutableStateOf<java.util.UUID?>(null) }
+        var fallbackUpdateTag by remember { mutableStateOf<String?>(null) }
+        var showFallbackDialog by remember { mutableStateOf(false) }
         var showNotices by remember { mutableStateOf(false) }
         var showForkChanges by remember { mutableStateOf(false) }
         if (showNotices) OpenSourceNoticesDialog(onDismiss = { showNotices = false })
         if (showForkChanges) ForkChangesDialog(onDismiss = { showForkChanges = false })
         // A check that finds an update opens the update sheet (over the app, held by the scaffold).
         val updates: com.stash.feature.settings.update.UpdateAskViewModel = androidx.hilt.navigation.compose.hiltViewModel()
+        val availableUpdate by updates.available.collectAsStateWithLifecycle()
+        val openReleases: (String?) -> Unit = { tag ->
+            val url = tag?.takeIf { it.isNotBlank() }?.let(com.stash.core.data.update.AppUpdates::releasePage)
+                ?: com.stash.core.data.update.AppUpdates.RELEASES
+            val open = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url))
+            runCatching { context.startActivity(open) }
+        }
+        LaunchedEffect(Unit) { updates.refresh() }
+        if (showFallbackDialog) {
+            UpdateFallbackDialog(
+                tag = fallbackUpdateTag,
+                onDownload = {
+                    showFallbackDialog = false
+                    openReleases(fallbackUpdateTag)
+                },
+                onDismiss = { showFallbackDialog = false },
+            )
+        }
         LaunchedEffect(context) {
             WorkManager.getInstance(context)
                 .getWorkInfosForUniqueWorkFlow(UpdateCheckWorker.UNIQUE_ONE_SHOT_NAME)
                 .collect { infos ->
-                    val info = infos.lastOrNull() ?: return@collect
+                    val targetId = pendingCheckId ?: return@collect
+                    val info = infos.firstOrNull { it.id == targetId } ?: return@collect
                     if (!info.state.isFinished) return@collect
-                    // Only speak for a check this screen started. A cold-start
-                    // check finishing in the background must stay quiet.
                     if (!checking) return@collect
                     checking = false
+                    pendingCheckId = null
                     val outcome = info.outputData.getString(UpdateCheckWorker.KEY_OUTCOME)
                     val tag = info.outputData.getString(UpdateCheckWorker.KEY_LATEST_TAG)
-                    if (outcome == UpdateCheckWorker.OUTCOME_UPDATE_AVAILABLE && updates.ask()) return@collect
+                    if (outcome == UpdateCheckWorker.OUTCOME_UPDATE_AVAILABLE) {
+                        if (updates.ask()) {
+                            fallbackUpdateTag = null
+                            return@collect
+                        }
+                        fallbackUpdateTag = tag
+                        showFallbackDialog = true
+                        return@collect
+                    }
                     val message = when (outcome) {
-                        UpdateCheckWorker.OUTCOME_UP_TO_DATE ->
+                        UpdateCheckWorker.OUTCOME_UP_TO_DATE -> {
+                            fallbackUpdateTag = null
                             context.getString(R.string.settings_update_on_latest, installedVersion)
-                        UpdateCheckWorker.OUTCOME_UPDATE_AVAILABLE ->
-                            context.getString(R.string.settings_update_available, tag ?: context.getString(R.string.settings_update_see_releases))
+                        }
                         else -> context.getString(R.string.settings_update_check_failed)
                     }
                     Toast.makeText(context, message, Toast.LENGTH_LONG).show()
                 }
         }
 
-        SettingsSectionLabel(stringResource(R.string.settings_about_section))
-        SettingsGroupCard(
-            rows = listOf(
-                { SettingsInfoRow(label = stringResource(R.string.settings_version_label), value = installedVersion) },
-                {
+        val aboutRows = buildList<@Composable () -> Unit> {
+            add { SettingsInfoRow(label = stringResource(R.string.settings_version_label), value = installedVersion) }
+            add {
+                SettingsNavRow(
+                    title = stringResource(R.string.settings_about_fork_changes),
+                    subtitle = stringResource(R.string.settings_about_fork_changes_detail),
+                    onClick = { showForkChanges = true },
+                )
+            }
+            add { SettingsInfoRow(label = stringResource(R.string.settings_license_label), value = "GPL-3.0") }
+            add {
+                // The Support card also has a small "Star" beside Donate again (2026-11-04). This row stays: it
+                // shows the address, and Settings search sends "star / github / source code" here.
+                SettingsNavRow(
+                    title = stringResource(R.string.settings_about_star),
+                    subtitle = stringResource(R.string.settings_about_star_detail),
+                    onClick = {
+                        val open = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(STASH_GITHUB_URL))
+                        runCatching { context.startActivity(open) }
+                    },
+                )
+            }
+            add {
+                // The MIT notices of the code Stash ships inside it (Tuning's pitch engine).
+                SettingsNavRow(
+                    title = stringResource(R.string.settings_open_source_notices),
+                    subtitle = stringResource(R.string.settings_open_source_notices_detail),
+                    onClick = { showNotices = true },
+                )
+            }
+            add {
+                // Discogs' API terms ask for this notice wherever its data is used.
+                SettingsNavRow(
+                    title = stringResource(R.string.settings_album_art_credit),
+                    subtitle = stringResource(R.string.settings_album_art_credit_detail),
+                    onClick = {
+                        val open = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.discogs.com"))
+                        runCatching { context.startActivity(open) }
+                    },
+                )
+            }
+            val currentUpdate = availableUpdate
+            if (currentUpdate != null) {
+                add {
                     SettingsNavRow(
-                        title = stringResource(R.string.settings_about_fork_changes),
-                        subtitle = stringResource(R.string.settings_about_fork_changes_detail),
-                        onClick = { showForkChanges = true },
-                    )
-                },
-                { SettingsInfoRow(label = stringResource(R.string.settings_license_label), value = "GPL-3.0") },
-                {
-                    // The Support card also has a small "Star" beside Donate again (2026-11-04). This row stays: it
-                    // shows the address, and Settings search sends "star / github / source code" here.
-                    SettingsNavRow(
-                        title = stringResource(R.string.settings_about_star),
-                        subtitle = stringResource(R.string.settings_about_star_detail),
+                        title = stringResource(R.string.settings_update_available, currentUpdate.tag),
+                        subtitle = stringResource(R.string.settings_update_available_download_detail),
                         onClick = {
-                            val open = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(STASH_GITHUB_URL))
-                            runCatching { context.startActivity(open) }
-                        },
-                    )
-                },
-                {
-                    // The MIT notices of the code Stash ships inside it (Tuning's pitch engine).
-                    SettingsNavRow(
-                        title = stringResource(R.string.settings_open_source_notices),
-                        subtitle = stringResource(R.string.settings_open_source_notices_detail),
-                        onClick = { showNotices = true },
-                    )
-                },
-                {
-                    // Discogs' API terms ask for this notice wherever its data is used.
-                    SettingsNavRow(
-                        title = stringResource(R.string.settings_album_art_credit),
-                        subtitle = stringResource(R.string.settings_album_art_credit_detail),
-                        onClick = {
-                            val open = android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://www.discogs.com"))
-                            runCatching { context.startActivity(open) }
-                        },
-                    )
-                },
-                {
-                    SettingsNavRow(
-                        title = if (checking) {
-                            stringResource(R.string.settings_checking_updates)
-                        } else {
-                            stringResource(R.string.settings_check_updates)
-                        },
-                        onClick = {
-                            if (!checking) {
-                                checking = true
-                                UpdateCheckWorker.enqueueOneTimeCheck(context, manual = true)
-                                Toast.makeText(context, context.getString(R.string.settings_checking_updates_toast), Toast.LENGTH_SHORT).show()
+                            if (!updates.ask()) {
+                                openReleases(currentUpdate.tag)
                             }
                         },
                     )
-                },
-            ),
-        )
+                }
+            } else if (fallbackUpdateTag != null) {
+                add {
+                    SettingsNavRow(
+                        title = stringResource(
+                            R.string.settings_update_available,
+                            fallbackUpdateTag ?: stringResource(R.string.settings_update_see_releases),
+                        ),
+                        subtitle = stringResource(R.string.settings_update_available_github_detail),
+                        onClick = { openReleases(fallbackUpdateTag) },
+                    )
+                }
+            }
+            add {
+                SettingsNavRow(
+                    title = if (checking) {
+                        stringResource(R.string.settings_checking_updates)
+                    } else {
+                        stringResource(R.string.settings_check_updates)
+                    },
+                    onClick = {
+                        if (!checking) {
+                            checking = true
+                            pendingCheckId = UpdateCheckWorker.enqueueOneTimeCheck(context, manual = true)
+                            Toast.makeText(context, context.getString(R.string.settings_checking_updates_toast), Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                )
+            }
+        }
+        SettingsSectionLabel(stringResource(R.string.settings_about_section))
+        SettingsGroupCard(rows = aboutRows)
 
         SettingsSectionLabel(stringResource(R.string.settings_help_section))
         val shareCrash: () -> Unit = shareCrash@{
@@ -198,6 +251,36 @@ fun SettingsAboutScreen(
             ),
         )
     }
+}
+
+/** Shown when a newer release exists but the in-app updater has no direct APK metadata to open. */
+@Composable
+private fun UpdateFallbackDialog(
+    tag: String?,
+    onDownload: () -> Unit,
+    onDismiss: () -> Unit,
+) {
+    val label = tag?.takeIf { it.isNotBlank() } ?: stringResource(R.string.settings_update_see_releases)
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { androidx.compose.material3.Text(stringResource(R.string.settings_update_available, label)) },
+        text = {
+            androidx.compose.material3.Text(
+                text = stringResource(R.string.settings_update_available_dialog_body, label),
+                style = androidx.compose.material3.MaterialTheme.typography.bodyMedium,
+            )
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(onClick = onDownload) {
+                androidx.compose.material3.Text(stringResource(R.string.update_sheet_github))
+            }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(onClick = onDismiss) {
+                androidx.compose.material3.Text(stringResource(R.string.update_sheet_close))
+            }
+        },
+    )
 }
 
 /** The licence notices of third-party code built into Stash, scrollable. */

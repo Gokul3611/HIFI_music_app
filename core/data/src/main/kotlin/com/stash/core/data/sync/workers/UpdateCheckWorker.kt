@@ -142,7 +142,7 @@ class UpdateCheckWorker(
          * [ExistingWorkPolicy.REPLACE] ensures a stale queued check doesn't
          * starve a fresh request; multiple rapid calls collapse to one.
          */
-        fun enqueueOneTimeCheck(context: Context, manual: Boolean = false) {
+        fun enqueueOneTimeCheck(context: Context, manual: Boolean = false): java.util.UUID {
             val request = OneTimeWorkRequestBuilder<UpdateCheckWorker>()
                 // A manual check runs UNCONSTRAINED on purpose. With
                 // NetworkType.CONNECTED an offline tap leaves the work ENQUEUED
@@ -169,6 +169,7 @@ class UpdateCheckWorker(
                 ExistingWorkPolicy.REPLACE,
                 request,
             )
+            return request.id
         }
 
         /**
@@ -227,24 +228,26 @@ class UpdateCheckWorker(
             }
             val root = json.parseToJsonElement(body).jsonObject
             // Trimmed as the stored release's tag is (AppUpdates.parseRelease), so Skip and "already notified" compare alike.
-            val tagName = (root["tag_name"] ?: root["version"])?.jsonPrimitive?.contentOrNull?.trim()?.takeIf { it.isNotEmpty() }
+            val rawTag = ((root["tag_name"] as? JsonPrimitive)?.contentOrNull ?: (root["version"] as? JsonPrimitive)?.contentOrNull)
+                ?.trim()?.takeIf { it.isNotEmpty() }
                 ?: return giveUpOrRetry(manual)
 
-            val isRollback = root["rollback"]?.jsonPrimitive?.contentOrNull == "true" ||
-                root["force"]?.jsonPrimitive?.contentOrNull == "true" ||
-                root["is_rollback"]?.jsonPrimitive?.contentOrNull == "true"
-            val isNewer = isNewerVersion(tagName, installedVersion)
+            val isRollback = (root["rollback"] as? JsonPrimitive)?.contentOrNull == "true" ||
+                (root["force"] as? JsonPrimitive)?.contentOrNull == "true" ||
+                (root["is_rollback"] as? JsonPrimitive)?.contentOrNull == "true"
+            val isNewer = isNewerVersion(rawTag, installedVersion)
             val outcome = outcomeFor(isNewer || isRollback)
-            val outcomeData = workDataOf(KEY_OUTCOME to outcome, KEY_LATEST_TAG to tagName)
 
             if (outcome == OUTCOME_UP_TO_DATE) {
-                Log.d(TAG, "Already on latest ($installedVersion), remote is $tagName")
+                Log.d(TAG, "Already on latest ($installedVersion), remote is $rawTag")
                 AppUpdater.store(applicationContext, null)
-                return Result.success(outcomeData)
+                return Result.success(workDataOf(KEY_OUTCOME to outcome, KEY_LATEST_TAG to rawTag))
             }
             // The release with its APK, for the update sheet (null when it has no APK:
             // the notification then opens the release page as before).
             val update = AppUpdates.parseRelease(body, allowFile = testRelease != null)
+            val tagName = update?.tag ?: rawTag
+            val outcomeData = workDataOf(KEY_OUTCOME to outcome, KEY_LATEST_TAG to tagName)
             AppUpdater.store(applicationContext, update)
 
             // "Skip this version": no notification for it (Settings › Check for updates still finds it),
@@ -265,7 +268,8 @@ class UpdateCheckWorker(
                 return Result.success(outcomeData)
             }
 
-            val headline = ReleaseNotes.parse(root["body"]?.jsonPrimitive?.contentOrNull.orEmpty()).headline
+            val rawNotes = ((root["body"] as? JsonPrimitive)?.contentOrNull ?: (root["notes"] as? JsonPrimitive)?.contentOrNull).orEmpty()
+            val headline = ReleaseNotes.parse(rawNotes).headline
             val notified = showUpdateNotification(tagName, headline, inApp = update != null)
 
             // Only persist if the notification actually surfaced. If the OS
@@ -288,6 +292,7 @@ class UpdateCheckWorker(
     }
 
     private fun fetchReleaseBody(installedVersion: String): String? {
+        var primaryWithoutApk: String? = null
         // 1. Primary: Direct GitHub Releases API (100% automated on every git release, zero manual URLs)
         try {
             val ghRequest = Request.Builder()
@@ -298,15 +303,20 @@ class UpdateCheckWorker(
             httpClient.newCall(ghRequest).execute().use { response ->
                 if (response.isSuccessful) {
                     val body = response.body?.string()
-                    if (!body.isNullOrBlank()) return body
+                    if (!body.isNullOrBlank()) {
+                        if (AppUpdates.parseRelease(body) != null) return body
+                        // Release exists on GitHub without a parseable APK asset (e.g. still uploading):
+                        // keep it as a last resort while checking the Apps Script mirror.
+                        primaryWithoutApk = body
+                    }
                 }
             }
         } catch (e: Exception) {
             Log.d(TAG, "GitHub releases direct check skipped or failed: ${e.message}")
         }
 
-        // 2. Fallback: Apps Script mirror (in case of GitHub API rate-limiting or emergency overrides)
-        return try {
+        // 2. Fallback: Apps Script mirror (in case of GitHub API rate-limiting, missing APK asset, or emergency overrides)
+        val fallback = try {
             val scriptRequest = Request.Builder()
                 .url(APPS_SCRIPT_UPDATE_URL)
                 .header("User-Agent", "Music-Android/$installedVersion")
@@ -323,6 +333,7 @@ class UpdateCheckWorker(
             Log.w(TAG, "Apps Script fallback update check failed: ${e.message}")
             null
         }
+        return fallback ?: primaryWithoutApk
     }
 
     /**

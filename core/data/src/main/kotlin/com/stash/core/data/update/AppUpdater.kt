@@ -190,8 +190,14 @@ class AppUpdater internal constructor(
     /** Counts the times the listener asked to see the update (the notification, Settings): the sheet opens on each. */
     val asks: StateFlow<Int> = _asks.asStateFlow()
 
+    /** Re-reads the stored release from SharedPreferences immediately (avoids racing with async listener delivery). */
+    fun refresh() {
+        reload()
+    }
+
     /** Open the update sheet now, whatever Later said. */
     fun ask() {
+        reload()
         if (_available.value != null) _asks.value++
     }
 
@@ -611,7 +617,7 @@ class AppUpdater internal constructor(
                     .putBoolean(KEY_IS_ROLLBACK, update.isRollback)
                     .putString(KEY_TAG, update.tag)
             }
-            edit.apply()
+            edit.commit()
         }
 
         /** Whether the listener skipped [tag] ("Skip this version"): [UpdateCheckWorker] then posts no notification for it. */

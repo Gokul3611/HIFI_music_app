@@ -119,6 +119,7 @@ class UpdateViewModel internal constructor(
      */
     fun onResume() {
         updater.onReturnFromPermission()
+        updater.refresh()
         val u = updater.available.value
         if (!_visible.value && u != null && opensByItself(u)) _visible.value = true
     }
@@ -137,8 +138,13 @@ class UpdateViewModel internal constructor(
  */
 @HiltViewModel
 class UpdateAskViewModel @Inject constructor(private val updater: AppUpdater) : ViewModel() {
+    val available: StateFlow<AvailableUpdate?> = updater.available
+
+    fun refresh() = updater.refresh()
+
     /** Open the update sheet when the check found and stored a release. False when there is none to show. */
     fun ask(): Boolean {
+        updater.refresh()
         if (updater.available.value == null) return false
         updater.ask()
         return true

@@ -444,4 +444,34 @@ class AppUpdaterTest {
         Thread.sleep(200)
         assertThat(steps.installs.get()).isEqualTo(1)
     }
+
+    @Test
+    fun `refresh picks up a newly stored release before the main looper dispatches listeners`() {
+        val updater = AppUpdater(context, OkHttpClient(), FakeSteps())
+        AppUpdater.store(context, null)
+        updater.refresh()
+        assertThat(updater.available.value).isNull()
+
+        val next = AvailableUpdate("v0.9.5", "0.9.5", apk.toURI().toString(), apk.length(), "Fresh notes")
+        AppUpdater.store(context, next)
+        // Intentionally do NOT drain Looper.getMainLooper() — mimics WorkManager finishing before listener runs.
+        updater.refresh()
+
+        assertThat(updater.available.value).isEqualTo(next)
+    }
+
+    @Test
+    fun `ask reloads a newly stored release synchronously and increments asks`() {
+        val updater = AppUpdater(context, OkHttpClient(), FakeSteps())
+        AppUpdater.store(context, null)
+        updater.refresh()
+        assertThat(updater.available.value).isNull()
+        val before = updater.asks.value
+
+        AppUpdater.store(context, AvailableUpdate("v0.9.6", "0.9.6", apk.toURI().toString(), apk.length(), "Notes"))
+        updater.ask()
+
+        assertThat(updater.available.value?.tag).isEqualTo("v0.9.6")
+        assertThat(updater.asks.value).isEqualTo(before + 1)
+    }
 }

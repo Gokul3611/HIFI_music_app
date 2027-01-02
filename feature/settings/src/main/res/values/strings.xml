@@ -45,6 +45,9 @@
     <string name="settings_about_section">About</string>
     <string name="settings_update_on_latest">You\'re on the latest version (%1$s)</string>
     <string name="settings_update_available">Update available: %1$s</string>
+    <string name="settings_update_available_download_detail">Tap to download and install</string>
+    <string name="settings_update_available_github_detail">Tap to download from GitHub</string>
+    <string name="settings_update_available_dialog_body">A newer version (%1$s) is available, but the in-app downloader couldn\'t start for it. You can download it directly from GitHub.</string>
     <!-- The update sheet (UpdateSheet.kt). Header: "Update available", "Music 0.9.123", "You have 0.9.122 · 174 MB". -->
     <string name="update_sheet_eyebrow">Update available</string>
     <string name="update_sheet_title">Music %1$s</string>

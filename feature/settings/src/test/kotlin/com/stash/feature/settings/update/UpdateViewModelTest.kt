@@ -171,4 +171,26 @@ class UpdateViewModelTest {
         vm.installNow()
         verify { updater.installNow() }
     }
+
+    @Test fun `Settings About refreshes the updater before checking available`() {
+        available.value = null
+        every { updater.refresh() } answers { available.value = release }
+        val about = UpdateAskViewModel(updater)
+
+        assertThat(about.ask()).isTrue()
+        verify(exactly = 1) { updater.refresh() }
+        verify(exactly = 1) { updater.ask() }
+    }
+
+    @Test fun `onResume refreshes the updater so a background-stored update opens immediately`() {
+        available.value = null
+        val vm = UpdateViewModel(updater)
+        assertThat(vm.visible.value).isFalse()
+
+        every { updater.refresh() } answers { available.value = release }
+        vm.onResume()
+
+        verify(atLeast = 1) { updater.refresh() }
+        assertThat(vm.visible.value).isTrue()
+    }
 }

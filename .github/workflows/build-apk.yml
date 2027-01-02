@@ -156,15 +156,15 @@ jobs:
           name: "Music Hi-Fi v0.9.143"
           body: |
             <!-- stash-app
-            Official update from Gokul (Developer). Safe to install!
+            Freshly baked by the Music app creator (fueled by caffeine and questionable sleep). Safe to install!
             - Unified Download Picker | Choose which playlists, albums, mixes, or liked songs to download across all accounts from Downloads or Sync, defaulting to one-time download with a one-tap Stop auto control for auto-synced lists.
             - Queue Multi-Select Cancel | Select and cancel chosen queued or active downloads directly from the Downloads queue without clearing the entire queue.
             - Consistent Download & Visible Select Everywhere | Added one-shot Download (N) buttons to Library Album, Liked Songs, and Artist pages, plus visible Select buttons across Library, Detail screens, and online YouTube albums/playlists.
             - Batched Queue Insertion | Bulk downloads now route through a single DiscoveryDownloadWorker drain instead of spawning one worker per track, with confirmation over 100 songs.
             -->
-            ### 🎵 Music Hi-Fi v0.9.143 - Official Release
+            ### 🎵 Music Hi-Fi v0.9.143
 
-            > **📢 Notice from Gokul:** This release puts you in complete control of downloads with a unified **Choose what to download** hub, visible **Select** buttons everywhere, queue multi-select cancel, and fast batched downloading.
+            > **📢 Note from the Music app creator:** Survived another round of bug squashing! This release puts you in complete control of downloads with a unified **Choose what to download** hub, visible **Select** buttons everywhere, queue multi-select cancel, and fast batched downloading.
 
             #### 🌟 Highlights & What's New:
             - **📥 Choose What to Download Hub**: Open from **Downloads** (even when empty) or **Sync** to pick playlists, saved albums, mixes, and liked songs across all connected accounts. Downloads default to **one-time** (with a **Keep updated on future syncs** toggle), and lists that already auto-download show an **Auto on sync** badge with a one-tap **Stop auto** button.
