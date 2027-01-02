@@ -73,16 +73,17 @@ class ArtistDetailViewModelTest {
     }
 
     @Test
-    fun downloadSelected_queues_each_id_and_emits_rollup() = runTest {
+    fun downloadSelected_batches_ids_and_emits_rollup() = runTest {
         val musicRepo = musicRepoMock()
-        val vm = buildVm(musicRepository = musicRepo)
         val ids = listOf(1L, 2L, 3L)
+        whenever(musicRepo.queueDownloads(eq(ids), eq(false))).thenReturn(3)
+        val vm = buildVm(musicRepository = musicRepo)
 
         val messages = collectMessages(vm)
         vm.downloadSelected(ids)
         runCurrent()
 
-        ids.forEach { id -> verify(musicRepo).queueDownload(id) }
+        verify(musicRepo).queueDownloads(ids, false)
         assertEquals(listOf("Queued 3 songs for download."), messages)
     }
 
@@ -155,37 +156,30 @@ class ArtistDetailViewModelTest {
     }
 
     @Test
-    fun downloadSelected_isolates_per_item_failure() = runTest {
+    fun downloadSelected_handles_failure_gracefully() = runTest {
         val musicRepo = musicRepoMock()
-        // Second item throws; first and third must still be attempted.
-        whenever(musicRepo.queueDownload(eq(2L)))
+        whenever(musicRepo.queueDownloads(any(), eq(false)))
             .thenThrow(RuntimeException("boom"))
-        val vm = buildVm(musicRepository = musicRepo)
-        val ids = listOf(1L, 2L, 3L)
-
-        val messages = collectMessages(vm)
-        vm.downloadSelected(ids)
-        runCurrent()
-
-        // All three repo calls happened despite the middle one throwing.
-        verify(musicRepo).queueDownload(1L)
-        verify(musicRepo).queueDownload(2L)
-        verify(musicRepo).queueDownload(3L)
-        // Roll-up reflects only the two that succeeded.
-        assertEquals(listOf("Queued 2 songs for download."), messages)
-    }
-
-    @Test
-    fun downloadSelected_counts_only_true_queue_results() = runTest {
-        val musicRepo = musicRepoMock()
-        whenever(musicRepo.queueDownload(eq(2L))).thenReturn(false)
         val vm = buildVm(musicRepository = musicRepo)
 
         val messages = collectMessages(vm)
         vm.downloadSelected(listOf(1L, 2L, 3L))
         runCurrent()
 
-        assertEquals(listOf("Queued 2 songs for download."), messages)
+        assertEquals(listOf("Already on your phone or queued."), messages)
+    }
+
+    @Test
+    fun downloadSelected_reports_when_nothing_new_was_queued() = runTest {
+        val musicRepo = musicRepoMock()
+        whenever(musicRepo.queueDownloads(any(), eq(false))).thenReturn(0)
+        val vm = buildVm(musicRepository = musicRepo)
+
+        val messages = collectMessages(vm)
+        vm.downloadSelected(listOf(1L, 2L, 3L))
+        runCurrent()
+
+        assertEquals(listOf("Already on your phone or queued."), messages)
     }
 
     // ------------------------------------------------------------------

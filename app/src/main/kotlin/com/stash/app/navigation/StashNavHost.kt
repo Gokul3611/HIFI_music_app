@@ -378,6 +378,7 @@ private fun StashNavGraph(
                         ManagePlaylistsRoute(com.stash.feature.sync.SyncSource.SPOTIFY.name, everySpotifyAccount = true),
                     )
                 },
+                onChooseDownloads = { navController.navigate(DownloadPickerRoute) },
                 onOpenHistory = { navController.navigate(SyncHistoryRoute) },
                 onOpenDownloads = { navController.navigate(DownloadManagementRoute) },
                 onOpenPlaylist = { id -> navController.navigate(PlaylistDetailRoute(id)) },
@@ -791,7 +792,18 @@ private fun StashNavGraph(
         }
         composable<DownloadManagementRoute> {
             AboveChrome {
-                DownloadManagementScreen(onBack = { navController.popBackStack() })
+                DownloadManagementScreen(
+                    onBack = { navController.popBackStack() },
+                    onChooseDownloads = { navController.navigate(DownloadPickerRoute) },
+                )
+            }
+        }
+        composable<DownloadPickerRoute> {
+            AboveChrome {
+                com.stash.feature.sync.DownloadPickerScreen(
+                    onBack = { navController.popBackStack() },
+                    onOpenPlaylist = { id -> navController.navigate(PlaylistDetailRoute(id)) },
+                )
             }
         }
 
@@ -821,6 +833,7 @@ private fun StashNavGraph(
         composable<SearchAlbumRoute> {
             AlbumDiscoveryScreen(
                 onBack = { navController.popBackStack() },
+                onSelectionModeChanged = onSelectionModeChanged,
                 onNavigateToAlbum = { album ->
                     navController.navigate(
                         SearchAlbumRoute(

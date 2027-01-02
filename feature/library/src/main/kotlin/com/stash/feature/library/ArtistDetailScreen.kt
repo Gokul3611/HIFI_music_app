@@ -146,16 +146,36 @@ fun ArtistDetailScreen(
             ) {
                 // ── Header section ──────────────────────────────────────
                 item(key = "header") {
+                    val downloadable = remember(state.tracks) { downloadableTracksOf(state.tracks) }
+                    var confirmAllIds by remember { mutableStateOf<List<Long>?>(null) }
+                    confirmAllIds?.let { ids ->
+                        com.stash.core.ui.selection.BulkDownloadConfirmDialog(
+                            count = ids.size,
+                            onConfirm = {
+                                viewModel.downloadSelected(ids)
+                                confirmAllIds = null
+                            },
+                            onDismiss = { confirmAllIds = null },
+                        )
+                    }
                     ArtistDetailHeader(
                         state = state,
                         bulkPlayInFlight = bulkPlayInFlight,
                         radioTuning = radioTuning,
+                        downloadableCount = downloadable.size,
+                        showSelect = !selection.isActive && state.tracks.isNotEmpty(),
                         onBack = onBack,
                         onPlayAll = {
                             val firstTrack = state.tracks.firstOrNull { it.filePath != null }
                             if (firstTrack != null) viewModel.playTrack(firstTrack.id)
                         },
                         onShuffle = { viewModel.shuffleAll() },
+                        onDownloadAll = {
+                            val ids = downloadable.map { it.id }
+                            if (ids.size > com.stash.core.ui.selection.BULK_DOWNLOAD_CONFIRM_THRESHOLD) confirmAllIds = ids
+                            else viewModel.downloadSelected(ids)
+                        },
+                        onSelectTracks = { selection.startSelecting() },
                         onStartRadio = viewModel::startArtistRadio,
                         onToggleSearch = { viewModel.toggleSearch() },
                     )
@@ -258,6 +278,18 @@ fun ArtistDetailScreen(
                 onDismiss = { confirmRemoveDownloads = null },
             )
         }
+        var confirmDownloadIds by remember { mutableStateOf<List<Long>?>(null) }
+        confirmDownloadIds?.let { ids ->
+            com.stash.core.ui.selection.BulkDownloadConfirmDialog(
+                count = ids.size,
+                onConfirm = {
+                    viewModel.downloadSelected(ids)
+                    selection.clear()
+                    confirmDownloadIds = null
+                },
+                onDismiss = { confirmDownloadIds = null },
+            )
+        }
         val selectionActions = listOfNotNull(
             SelectionAction("add_queue", "Add to queue", Icons.Default.PlaylistAdd) {
                 viewModel.addSelectedToQueue(selectedTracks); selection.clear()
@@ -275,7 +307,9 @@ fun ArtistDetailScreen(
                 }
             } else {
                 SelectionAction("download", "Download", Icons.Default.Download) {
-                    viewModel.downloadSelected(selectedIds); selection.clear()
+                    val ids = downloadableTracksOf(selectedTracks).map { it.id }
+                    if (ids.size > com.stash.core.ui.selection.BULK_DOWNLOAD_CONFIRM_THRESHOLD) confirmDownloadIds = ids
+                    else { viewModel.downloadSelected(ids); selection.clear() }
                 }
             },
             SelectionAction("play_next", com.stash.core.ui.components.playNextLabel(listenRole, "Play next"), Icons.Default.PlaylistPlay) {
@@ -403,9 +437,13 @@ private fun ArtistDetailHeader(
     state: ArtistDetailUiState,
     bulkPlayInFlight: BulkPlayAction?,
     radioTuning: Boolean,
+    downloadableCount: Int,
+    showSelect: Boolean,
     onBack: () -> Unit,
     onPlayAll: () -> Unit,
     onShuffle: () -> Unit,
+    onDownloadAll: () -> Unit,
+    onSelectTracks: () -> Unit,
     onStartRadio: () -> Unit,
     onToggleSearch: () -> Unit,
 ) {
@@ -593,6 +631,25 @@ private fun ArtistDetailHeader(
                     contentDescription = "Filter tracks",
                     tint = MaterialTheme.colorScheme.onSurface,
                 )
+            }
+        }
+
+        if (state.tracks.isNotEmpty()) {
+            Spacer(modifier = Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                OneShotDownloadButton(
+                    downloadableCount = downloadableCount,
+                    onClick = onDownloadAll,
+                )
+                if (showSelect) {
+                    SelectTracksButton(onClick = onSelectTracks)
+                }
             }
         }
 

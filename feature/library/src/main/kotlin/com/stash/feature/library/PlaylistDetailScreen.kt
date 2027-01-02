@@ -352,7 +352,7 @@ fun PlaylistDetailScreen(
                     }
                 }
 
-                // ── Edit order ──────────────────────────────────────────
+                // ── Edit order & Select ─────────────────────────────────
                 if (editingOrder) {
                     item(key = "order-bar") {
                         Row(
@@ -368,10 +368,18 @@ fun PlaylistDetailScreen(
                             TextButton(onClick = { viewModel.stopEditOrder() }) { Text("Done") }
                         }
                     }
-                } else if (!savedAlbum && !selection.isActive && state.searchQuery.isEmpty() && state.tracks.size >= 2) {
+                } else if (!selection.isActive && state.tracks.isNotEmpty()) {
+                    val canEditOrder = !savedAlbum && state.searchQuery.isEmpty() && state.tracks.size >= 2
                     item(key = "order-edit") {
-                        Box(Modifier.fillMaxWidth().padding(end = 8.dp), contentAlignment = Alignment.CenterEnd) {
-                            TextButton(onClick = { selection.clear(); viewModel.startEditOrder() }) { Text("Edit order") }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            SelectTracksButton(onClick = { selection.startSelecting() })
+                            if (canEditOrder) {
+                                TextButton(onClick = { selection.clear(); viewModel.startEditOrder() }) { Text("Edit order") }
+                            }
                         }
                     }
                 }
@@ -624,6 +632,18 @@ fun PlaylistDetailScreen(
                 onDismiss = { confirmRemoveDownloads = null },
             )
         }
+        var confirmDownloadIds by remember { mutableStateOf<List<Long>?>(null) }
+        confirmDownloadIds?.let { ids ->
+            com.stash.core.ui.selection.BulkDownloadConfirmDialog(
+                count = ids.size,
+                onConfirm = {
+                    viewModel.downloadSelected(ids)
+                    selection.clear()
+                    confirmDownloadIds = null
+                },
+                onDismiss = { confirmDownloadIds = null },
+            )
+        }
         val selectionActions = listOfNotNull(
             SelectionAction("add_queue", "Add to queue", Icons.Default.PlaylistAdd) {
                 viewModel.addSelectedToQueue(selectedTracks); selection.clear()
@@ -641,7 +661,9 @@ fun PlaylistDetailScreen(
                 }
             } else {
                 SelectionAction("download", "Download", Icons.Default.Download) {
-                    viewModel.downloadSelected(selectedIds); selection.clear()
+                    val ids = downloadableTracksOf(selectedTracks).map { it.id }
+                    if (ids.size > com.stash.core.ui.selection.BULK_DOWNLOAD_CONFIRM_THRESHOLD) confirmDownloadIds = ids
+                    else { viewModel.downloadSelected(ids); selection.clear() }
                 }
             },
             // A saved album is a release: no song is taken out of it (Remove the album instead).

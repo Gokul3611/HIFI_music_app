@@ -47,6 +47,23 @@ class SelectionStateTest {
         val atCap = SelectionState((1L..MAX_SAVED_SELECTION.toLong()).toSet())
         assertThat(with(SelectionStateSaver) { SaverScopeStub.save(atCap) }).hasSize(MAX_SAVED_SELECTION)
     }
+    @Test fun startSelecting_activates_with_empty_selection_and_clear_resets() {
+        val s = SelectionState()
+        s.startSelecting()
+        assertThat(s.explicitMode).isTrue()
+        assertThat(s.isActive).isTrue()
+        assertThat(s.count).isEqualTo(0)
+
+        s.toggle(42L)
+        assertThat(s.isSelected(42L)).isTrue()
+        s.toggle(42L)
+        assertThat(s.count).isEqualTo(0)
+        assertThat(s.isActive).isTrue()
+
+        s.clear()
+        assertThat(s.explicitMode).isFalse()
+        assertThat(s.isActive).isFalse()
+    }
 }
 
 private object SaverScopeStub : androidx.compose.runtime.saveable.SaverScope {

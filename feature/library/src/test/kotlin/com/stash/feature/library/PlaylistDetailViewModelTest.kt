@@ -526,16 +526,17 @@ class PlaylistDetailViewModelTest {
     }
 
     @Test
-    fun downloadSelected_queues_each_id() = runTest {
+    fun downloadSelected_batches_ids_and_emits_rollup() = runTest {
         val musicRepo = musicRepoMock()
-        val vm = buildVm(musicRepository = musicRepo)
         val ids = listOf(1L, 2L, 3L)
+        whenever(musicRepo.queueDownloads(eq(ids), eq(false))).thenReturn(3)
+        val vm = buildVm(musicRepository = musicRepo)
 
         val messages = collectMessages(vm)
         vm.downloadSelected(ids)
         runCurrent()
 
-        ids.forEach { id -> verify(musicRepo).queueDownload(id) }
+        verify(musicRepo).queueDownloads(ids, false)
         assertEquals(listOf("Queued 3 songs for download."), messages)
     }
 
@@ -630,37 +631,30 @@ class PlaylistDetailViewModelTest {
     }
 
     @Test
-    fun downloadSelected_isolates_per_item_failure() = runTest {
+    fun downloadSelected_handles_failure_gracefully() = runTest {
         val musicRepo = musicRepoMock()
-        // Second item throws; first and third must still be attempted.
-        whenever(musicRepo.queueDownload(eq(2L)))
+        whenever(musicRepo.queueDownloads(any(), eq(false)))
             .thenThrow(RuntimeException("boom"))
-        val vm = buildVm(musicRepository = musicRepo)
-        val ids = listOf(1L, 2L, 3L)
-
-        val messages = collectMessages(vm)
-        vm.downloadSelected(ids)
-        runCurrent()
-
-        // All three repo calls happened despite the middle one throwing.
-        verify(musicRepo).queueDownload(1L)
-        verify(musicRepo).queueDownload(2L)
-        verify(musicRepo).queueDownload(3L)
-        // Roll-up reflects only the two that succeeded.
-        assertEquals(listOf("Queued 2 songs for download."), messages)
-    }
-
-    @Test
-    fun downloadSelected_counts_only_true_queue_results() = runTest {
-        val musicRepo = musicRepoMock()
-        whenever(musicRepo.queueDownload(eq(2L))).thenReturn(false)
         val vm = buildVm(musicRepository = musicRepo)
 
         val messages = collectMessages(vm)
         vm.downloadSelected(listOf(1L, 2L, 3L))
         runCurrent()
 
-        assertEquals(listOf("Queued 2 songs for download."), messages)
+        assertEquals(listOf("Already on your phone or queued."), messages)
+    }
+
+    @Test
+    fun downloadSelected_reports_when_nothing_new_was_queued() = runTest {
+        val musicRepo = musicRepoMock()
+        whenever(musicRepo.queueDownloads(any(), eq(false))).thenReturn(0)
+        val vm = buildVm(musicRepository = musicRepo)
+
+        val messages = collectMessages(vm)
+        vm.downloadSelected(listOf(1L, 2L, 3L))
+        runCurrent()
+
+        assertEquals(listOf("Already on your phone or queued."), messages)
     }
 
     @Test
@@ -691,28 +685,18 @@ class PlaylistDetailViewModelTest {
     }
 
     @Test
-    fun downloadSelected_rethrows_cancellation_and_aborts_batch() = runTest {
+    fun downloadSelected_rethrows_cancellation() = runTest {
         val musicRepo = musicRepoMock()
-        // The FIRST item's repo call is cancelled. The batch methods re-throw
-        // CancellationException (instead of swallowing it as a per-item failure),
-        // so the loop must abort: later items are never attempted and no roll-up
-        // is emitted. A swallowed cancellation would continue the loop and emit
-        // "Queued N songs for download." — this test pins the re-throw branch.
-        whenever(musicRepo.queueDownload(eq(1L)))
+        val ids = listOf(1L, 2L, 3L)
+        whenever(musicRepo.queueDownloads(eq(ids), eq(false)))
             .thenThrow(kotlinx.coroutines.CancellationException("cancelled"))
         val vm = buildVm(musicRepository = musicRepo)
-        val ids = listOf(1L, 2L, 3L)
 
         val messages = collectMessages(vm)
         vm.downloadSelected(ids)
         runCurrent()
 
-        // First item was attempted (and cancelled); the later items were NOT,
-        // proving cancellation propagated rather than being absorbed.
-        verify(musicRepo).queueDownload(1L)
-        verify(musicRepo, org.mockito.kotlin.never()).queueDownload(2L)
-        verify(musicRepo, org.mockito.kotlin.never()).queueDownload(3L)
-        // No roll-up message: the batch aborted before any emit.
+        verify(musicRepo).queueDownloads(ids, false)
         assertEquals(emptyList<String>(), messages)
     }
 

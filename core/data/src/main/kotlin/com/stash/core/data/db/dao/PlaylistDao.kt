@@ -1449,6 +1449,14 @@ interface PlaylistDao {
     @Query("SELECT DISTINCT track_id FROM playlist_tracks WHERE playlist_id IN (:playlistIds)")
     suspend fun getTrackIdsForPlaylists(playlistIds: List<Long>): List<Long>
 
+    /** Raw bind-capped query for live memberships across [playlistIds]. Use [getActiveTrackIdsForPlaylists]. */
+    @Query("SELECT DISTINCT track_id FROM playlist_tracks WHERE playlist_id IN (:playlistIds) AND removed_at IS NULL")
+    suspend fun getActiveTrackIdsForPlaylistsRaw(playlistIds: List<Long>): List<Long>
+
+    /** Distinct active (non-removed) track IDs across [playlistIds], chunked for SQLite's bind cap. */
+    suspend fun getActiveTrackIdsForPlaylists(playlistIds: List<Long>): List<Long> =
+        playlistIds.chunkedForBind { getActiveTrackIdsForPlaylistsRaw(it) }.distinct()
+
     /**
      * The CURRENT ordered (by position) track ids of a single playlist,
      * excluding soft-removed rows. Used by

@@ -1,5 +1,6 @@
 package com.stash.feature.search
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -10,6 +11,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -23,6 +25,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -35,6 +38,11 @@ import com.stash.core.media.preview.LosslessUrlPrefetcher
 import com.stash.core.media.preview.PreviewState
 import com.stash.core.ui.components.DiscoveryErrorCard
 import com.stash.core.ui.components.SectionHeader
+import com.stash.core.ui.selection.BULK_DOWNLOAD_CONFIRM_THRESHOLD
+import com.stash.core.ui.selection.BulkDownloadConfirmDialog
+import com.stash.core.ui.selection.SelectionAction
+import com.stash.core.ui.selection.SelectionScaffoldOverlay
+import com.stash.core.ui.selection.rememberSelectionState
 import com.stash.data.ytmusic.model.AlbumSummary
 import kotlinx.coroutines.flow.merge
 import com.stash.core.ui.components.bottomChromePadding
@@ -74,6 +82,7 @@ import com.stash.core.ui.components.bottomChromePadding
 fun AlbumDiscoveryScreen(
     onBack: () -> Unit,
     onNavigateToAlbum: (AlbumSummary) -> Unit,
+    onSelectionModeChanged: (Boolean) -> Unit = {},
     vm: AlbumDiscoveryViewModel = hiltViewModel(),
 ) {
     val state by vm.uiState.collectAsStateWithLifecycle()
@@ -83,12 +92,17 @@ fun AlbumDiscoveryScreen(
     val previewState by vm.delegate.previewState.collectAsStateWithLifecycle()
     val currentPlayingYoutubeId by vm.currentPlayingYoutubeId.collectAsStateWithLifecycle()
     val streamingEnabled by vm.streamingEnabled.collectAsStateWithLifecycle()
-    var showStreamingSheet by androidx.compose.runtime.saveable.rememberSaveable { androidx.compose.runtime.mutableStateOf(false) }
+    var showStreamingSheet by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
     val streamingSheetState = androidx.compose.material3.rememberModalBottomSheetState()
     val playlistSheetItem by vm.playlistSheetItem.collectAsStateWithLifecycle()
     val userPlaylists by vm.userPlaylists.collectAsStateWithLifecycle()
     val isSaved by vm.isSaved.collectAsStateWithLifecycle()
     val snackbar = remember { SnackbarHostState() }
+    val selection = rememberSelectionState()
+    var confirmDownloadIndices by remember { mutableStateOf<List<Int>?>(null) }
+
+    LaunchedEffect(selection.isActive) { onSelectionModeChanged(selection.isActive) }
+    BackHandler(enabled = selection.isActive) { selection.clear() }
 
     LaunchedEffect(vm) {
         merge(
@@ -101,177 +115,228 @@ fun AlbumDiscoveryScreen(
         state.tracks.any { it.videoId in downloadedIds }
     }
 
-    Scaffold(
-        snackbarHost = { SnackbarHost(snackbar, Modifier.padding(bottom = bottomChromePadding())) },
-    ) { inner ->
-        LazyColumn(
-            contentPadding = PaddingValues(bottom = bottomChromePadding(120.dp)),
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(inner),
-        ) {
-            item {
-                AlbumHero(
-                    hero = state.hero,
-                    hasDownloaded = hasDownloaded,
-                    onBack = onBack,
-                    onShuffle = vm::shuffleDownloaded,
-                    onDownloadAll = vm::onDownloadAllClicked,
-                    onPlayAlbum = { vm.playAlbum(startIndex = 0) },
-                    onAddToQueue = vm::addAlbumToQueue,
-                    onSave = vm::saveAlbum,
-                    isSaved = isSaved,
-                    streamingEnabled = streamingEnabled,
-                    onStreamingClick = { showStreamingSheet = true },
-                    downloadSupported = vm.downloadSupported,
-                    actionsEnabled = state.tracks.isNotEmpty(),
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            snackbarHost = {
+                SnackbarHost(
+                    snackbar,
+                    Modifier.padding(bottom = bottomChromePadding(if (selection.isActive) 84.dp else 0.dp)),
+                )
+            },
+        ) { inner ->
+            LazyColumn(
+                contentPadding = PaddingValues(bottom = bottomChromePadding(if (selection.isActive) 140.dp else 120.dp)),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(inner),
+            ) {
+                item {
+                    AlbumHero(
+                        hero = state.hero,
+                        hasDownloaded = hasDownloaded,
+                        onBack = onBack,
+                        onShuffle = vm::shuffleDownloaded,
+                        onDownloadAll = vm::onDownloadAllClicked,
+                        onPlayAlbum = { vm.playAlbum(startIndex = 0) },
+                        onAddToQueue = vm::addAlbumToQueue,
+                        onSave = vm::saveAlbum,
+                        isSaved = isSaved,
+                        streamingEnabled = streamingEnabled,
+                        onStreamingClick = { showStreamingSheet = true },
+                        downloadSupported = vm.downloadSupported,
+                        actionsEnabled = state.tracks.isNotEmpty(),
+                        onSelectTracks = if (!selection.isActive) ({ selection.startSelecting() }) else null,
+                    )
+                }
+
+                when (val status = state.status) {
+                    AlbumDiscoveryStatus.Loading -> item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 48.dp),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
+                        }
+                    }
+                    is AlbumDiscoveryStatus.Error -> item {
+                        DiscoveryErrorCard(
+                            title = when {
+                                !status.canRetry -> "Album unavailable"
+                                vm.isPlaylist -> "Couldn't load playlist"
+                                else -> "Couldn't load album"
+                            },
+                            message = status.message,
+                            // #481: Retry can't make an album appear in a country it isn't sold in.
+                            onRetry = if (status.canRetry) vm::retry else null,
+                        )
+                    }
+                    AlbumDiscoveryStatus.Fresh -> {
+                        if (state.tracks.isEmpty()) {
+                            item {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 48.dp),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "No tracks available",
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        } else {
+                            itemsIndexed(
+                                items = state.tracks,
+                                // Include the index: Qobuz tracks all carry a blank
+                                // videoId, so keying on videoId alone collides (Compose
+                                // requires unique keys). The album tracklist is static
+                                // (never reordered), so the index is a stable key.
+                                key = { index, t -> "album_track_${index}_${t.videoId}" },
+                            ) { index, track ->
+                                val currentPreviewState = previewState
+                                val isPreviewPlaying = currentPreviewState is PreviewState.Playing &&
+                                    currentPreviewState.videoId == track.videoId
+                                val trackItem = vm.trackItemFor(track)
+                                // Warm the lossless URL cache as each YT album track row
+                                // enters composition (blank-videoId Qobuz rows dedupe to
+                                // a no-op). Idempotent.
+                                LaunchedEffect(track.videoId) {
+                                    vm.losslessPrefetcher.warmUp(trackItem)
+                                }
+                                // One row for every album track. Tapping plays the album
+                                // from this position (album context — not a loose preview),
+                                // or toggles selection when selection mode is active.
+                                // Download is hidden for Qobuz-native tracks (no videoId).
+                                SongRow(
+                                    item = track.toSearchResultItem(),
+                                    isDownloading = track.videoId in downloadingIds,
+                                    isDownloaded = track.videoId in downloadedIds,
+                                    isPreviewLoading = previewLoadingId == track.videoId,
+                                    isPreviewPlaying = isPreviewPlaying,
+                                    isPlaying = isRowPlaying(track.videoId, currentPlayingYoutubeId),
+                                    downloadSupported = vm.downloadSupported,
+                                    selectionActive = selection.isActive,
+                                    selected = selection.isSelected(index.toLong()),
+                                    onLongPress = if (vm.downloadSupported) {
+                                        { if (!selection.isActive) selection.enter(index.toLong()) }
+                                    } else {
+                                        null
+                                    },
+                                    onPlay = {
+                                        if (selection.isActive) selection.toggle(index.toLong())
+                                        else vm.playAlbum(startIndex = index)
+                                    },
+                                    onStopPreview = { vm.delegate.stopPreview() },
+                                    onDownload = { vm.delegate.downloadTrack(trackItem) },
+                                    onPlayNext = { vm.onPlayNext(trackItem) },
+                                    onAddToQueue = { vm.onAddToQueue(trackItem) },
+                                    onStartRadio = { vm.onStartRadio(trackItem) },
+                                    onAddToPlaylist = { vm.onRequestAddToPlaylist(trackItem) },
+                                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+                                )
+                            }
+                            if (state.moreByArtist.isNotEmpty()) {
+                                item { SectionHeader(title = "More by this artist") }
+                                item {
+                                    AlbumsRow(
+                                        albums = state.moreByArtist,
+                                        onClick = onNavigateToAlbum,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (state.showDownloadConfirm) {
+                val count = state.downloadConfirmQueue.size
+                AlertDialog(
+                    onDismissRequest = vm::onDownloadAllDismissed,
+                    title = { Text("Download all?") },
+                    text = {
+                        Text(
+                            text = if (count == 0) {
+                                "All tracks already downloaded."
+                            } else {
+                                "Download $count track${if (count == 1) "" else "s"} to your library?"
+                            },
+                        )
+                    },
+                    confirmButton = {
+                        if (count == 0) {
+                            TextButton(onClick = vm::onDownloadAllDismissed) { Text("OK") }
+                        } else {
+                            Button(onClick = vm::onDownloadAllConfirmed) { Text("Download") }
+                        }
+                    },
+                    dismissButton = {
+                        if (count != 0) {
+                            TextButton(onClick = vm::onDownloadAllDismissed) { Text("Cancel") }
+                        }
+                    },
                 )
             }
 
-            when (val status = state.status) {
-                AlbumDiscoveryStatus.Loading -> item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 48.dp),
-                        contentAlignment = Alignment.Center,
-                    ) {
-                        CircularProgressIndicator(color = MaterialTheme.colorScheme.primary)
-                    }
-                }
-                is AlbumDiscoveryStatus.Error -> item {
-                    DiscoveryErrorCard(
-                        title = when {
-                            !status.canRetry -> "Album unavailable"
-                            vm.isPlaylist -> "Couldn't load playlist"
-                            else -> "Couldn't load album"
-                        },
-                        message = status.message,
-                        // #481: Retry can't make an album appear in a country it isn't sold in.
-                        onRetry = if (status.canRetry) vm::retry else null,
-                    )
-                }
-                AlbumDiscoveryStatus.Fresh -> {
-                    if (state.tracks.isEmpty()) {
-                        item {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(vertical = 48.dp),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = "No tracks available",
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                )
-                            }
-                        }
-                    } else {
-                        itemsIndexed(
-                            items = state.tracks,
-                            // Include the index: Qobuz tracks all carry a blank
-                            // videoId, so keying on videoId alone collides (Compose
-                            // requires unique keys). The album tracklist is static
-                            // (never reordered), so the index is a stable key.
-                            key = { index, t -> "album_track_${index}_${t.videoId}" },
-                        ) { index, track ->
-                            val currentPreviewState = previewState
-                            val isPreviewPlaying = currentPreviewState is PreviewState.Playing &&
-                                currentPreviewState.videoId == track.videoId
-                            val trackItem = vm.trackItemFor(track)
-                            // Warm the lossless URL cache as each YT album track row
-                            // enters composition (blank-videoId Qobuz rows dedupe to
-                            // a no-op). Idempotent.
-                            LaunchedEffect(track.videoId) {
-                                vm.losslessPrefetcher.warmUp(trackItem)
-                            }
-                            // One row for every album track. Tapping plays the album
-                            // from this position (album context — not a loose preview).
-                            // Download is hidden for Qobuz-native tracks (no videoId).
-                            SongRow(
-                                item = track.toSearchResultItem(),
-                                isDownloading = track.videoId in downloadingIds,
-                                isDownloaded = track.videoId in downloadedIds,
-                                isPreviewLoading = previewLoadingId == track.videoId,
-                                isPreviewPlaying = isPreviewPlaying,
-                                isPlaying = isRowPlaying(track.videoId, currentPlayingYoutubeId),
-                                downloadSupported = vm.downloadSupported,
-                                onPlay = { vm.playAlbum(startIndex = index) },
-                                onStopPreview = { vm.delegate.stopPreview() },
-                                onDownload = { vm.delegate.downloadTrack(trackItem) },
-                                onPlayNext = { vm.onPlayNext(trackItem) },
-                                onAddToQueue = { vm.onAddToQueue(trackItem) },
-                                onStartRadio = { vm.onStartRadio(trackItem) },
-                                onAddToPlaylist = { vm.onRequestAddToPlaylist(trackItem) },
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                            )
-                        }
-                        if (state.moreByArtist.isNotEmpty()) {
-                            item { SectionHeader(title = "More by this artist") }
-                            item {
-                                AlbumsRow(
-                                    albums = state.moreByArtist,
-                                    onClick = onNavigateToAlbum,
-                                )
-                            }
-                        }
-                    }
-                }
+            if (showStreamingSheet) {
+                com.stash.core.ui.components.streaming.StreamingModeSheet(
+                    streamingEnabled = streamingEnabled,
+                    onSelect = { requested ->
+                        vm.applyStreamingMode(requested)
+                        showStreamingSheet = false
+                    },
+                    onDismiss = { showStreamingSheet = false },
+                    sheetState = streamingSheetState,
+                )
+            }
+
+            if (playlistSheetItem != null) {
+                com.stash.core.ui.components.SaveToPlaylistSheet(
+                    playlists = userPlaylists.map {
+                        com.stash.core.ui.components.PlaylistInfo(it.id, it.name, it.trackCount)
+                    },
+                    onSaveToPlaylist = vm::onSaveToPlaylist,
+                    onCreatePlaylist = vm::onCreatePlaylistAndAdd,
+                    onDismiss = vm::onDismissPlaylistSheet,
+                )
             }
         }
 
-        if (state.showDownloadConfirm) {
-            val count = state.downloadConfirmQueue.size
-            AlertDialog(
-                onDismissRequest = vm::onDownloadAllDismissed,
-                title = { Text("Download all?") },
-                text = {
-                    Text(
-                        text = if (count == 0) {
-                            "All tracks already downloaded."
-                        } else {
-                            "Download $count track${if (count == 1) "" else "s"} to your library?"
-                        },
-                    )
+        confirmDownloadIndices?.let { indices ->
+            BulkDownloadConfirmDialog(
+                count = indices.size,
+                onConfirm = {
+                    vm.downloadSelectedIndices(indices)
+                    selection.clear()
+                    confirmDownloadIndices = null
                 },
-                confirmButton = {
-                    if (count == 0) {
-                        TextButton(onClick = vm::onDownloadAllDismissed) { Text("OK") }
+                onDismiss = { confirmDownloadIndices = null },
+            )
+        }
+
+        SelectionScaffoldOverlay(
+            selection = selection,
+            allIds = state.tracks.indices.map { it.toLong() },
+            actions = listOf(
+                SelectionAction("download", "Download", Icons.Default.Download) {
+                    val eligible = selection.selectedIds.map { it.toInt() }.filter { idx ->
+                        idx in state.tracks.indices &&
+                            state.tracks[idx].videoId.isNotBlank() &&
+                            state.tracks[idx].videoId !in downloadedIds
+                    }
+                    if (eligible.size > BULK_DOWNLOAD_CONFIRM_THRESHOLD) {
+                        confirmDownloadIndices = eligible
                     } else {
-                        Button(onClick = vm::onDownloadAllConfirmed) { Text("Download") }
+                        vm.downloadSelectedIndices(eligible)
+                        selection.clear()
                     }
                 },
-                dismissButton = {
-                    if (count != 0) {
-                        TextButton(onClick = vm::onDownloadAllDismissed) { Text("Cancel") }
-                    }
-                },
-            )
-        }
-
-        if (showStreamingSheet) {
-            com.stash.core.ui.components.streaming.StreamingModeSheet(
-                streamingEnabled = streamingEnabled,
-                onSelect = { requested ->
-                    vm.applyStreamingMode(requested)
-                    showStreamingSheet = false
-                },
-                onDismiss = { showStreamingSheet = false },
-                sheetState = streamingSheetState,
-            )
-        }
-
-        if (playlistSheetItem != null) {
-            com.stash.core.ui.components.SaveToPlaylistSheet(
-                playlists = userPlaylists.map {
-                    com.stash.core.ui.components.PlaylistInfo(it.id, it.name, it.trackCount)
-                },
-                onSaveToPlaylist = vm::onSaveToPlaylist,
-                onCreatePlaylist = vm::onCreatePlaylistAndAdd,
-                onDismiss = vm::onDismissPlaylistSheet,
-            )
-        }
+            ),
+        )
     }
 }
 

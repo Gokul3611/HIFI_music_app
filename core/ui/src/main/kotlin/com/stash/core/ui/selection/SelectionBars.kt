@@ -124,6 +124,7 @@ fun SelectionTopBar(
 fun SelectionBottomBar(
     actions: List<SelectionAction>,
     modifier: Modifier = Modifier,
+    actionsEnabled: Boolean = true,
 ) {
     val extendedColors = StashTheme.extendedColors
     val primary = actions.take(4)
@@ -153,6 +154,7 @@ fun SelectionBottomBar(
                 LabeledAction(
                     icon = action.icon,
                     label = action.label,
+                    enabled = actionsEnabled,
                     onClick = action.onClick,
                 )
             }
@@ -162,10 +164,11 @@ fun SelectionBottomBar(
                     LabeledAction(
                         icon = Icons.Default.MoreVert,
                         label = "More",
+                        enabled = actionsEnabled,
                         onClick = { overflowExpanded = true },
                     )
                     DropdownMenu(
-                        expanded = overflowExpanded,
+                        expanded = overflowExpanded && actionsEnabled,
                         onDismissRequest = { overflowExpanded = false },
                     ) {
                         overflow.forEach { action ->
@@ -195,23 +198,25 @@ fun SelectionBottomBar(
 private fun LabeledAction(
     icon: ImageVector,
     label: String,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
+    val contentAlpha = if (enabled) 1f else 0.38f
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(2.dp),
     ) {
-        IconButton(onClick = onClick) {
+        IconButton(onClick = onClick, enabled = enabled) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
-                tint = MaterialTheme.colorScheme.onSurface,
+                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha),
             )
         }
         Text(
             text = label,
             style = MaterialTheme.typography.labelSmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha),
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )

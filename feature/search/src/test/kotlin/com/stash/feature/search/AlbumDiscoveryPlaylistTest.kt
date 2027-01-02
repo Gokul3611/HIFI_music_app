@@ -231,6 +231,24 @@ class AlbumDiscoveryPlaylistTest {
         verify(musicRepo, org.mockito.kotlin.never()).ensureCustomPlaylist(any(), any(), anyOrNull())
     }
 
+    @Test
+    fun `downloadSelectedIndices persists selected tracks and queues them in one batch`() = runTest {
+        val musicRepo = mock<MusicRepository>()
+        whenever(musicRepo.ensureTrackPersisted(any())).thenReturn(101L, 102L)
+        whenever(musicRepo.queueDownloads(eq(listOf(101L, 102L)), eq(false))).thenReturn(2)
+        val vm = vm(cacheOf(playlist(), AlbumSource.YOUTUBE), source = AlbumSource.YOUTUBE, musicRepo = musicRepo)
+        advanceUntilIdle()
+
+        vm.userMessages.test {
+            vm.downloadSelectedIndices(listOf(0, 0, 1))
+            advanceUntilIdle()
+            assertEquals("Queued 2 songs for download.", awaitItem())
+        }
+
+        verify(musicRepo).queueDownloads(listOf(101L, 102L), false)
+        verify(musicRepo, never()).ensureCustomPlaylist(any(), any(), anyOrNull())
+    }
+
     private companion object {
         const val PLAYLIST_ID = "VLRDCLAK5uy_1"
     }

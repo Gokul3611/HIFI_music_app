@@ -37,6 +37,9 @@ fun BoxScope.SelectionScaffoldOverlay(
         // the selection reaches it a frame later, so padding by the inset made the bar jump.
         modifier = Modifier.align(Alignment.BottomCenter),
     ) {
-        SelectionBottomBar(actions = actions)
+        SelectionBottomBar(
+            actions = actions,
+            actionsEnabled = selection.count > 0,
+        )
     }
 }

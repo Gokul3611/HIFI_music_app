@@ -298,6 +298,17 @@ interface MusicRepository {
      */
     suspend fun requestDownload(trackId: Long): DownloadRequestResult
 
+    /**
+     * Batch-queue [trackIds] through a single discovery drain instead of one worker per track.
+     * Deduplicates IDs, skips missing/preview/downloaded tracks and library copies, and when
+     * [skipDismissed] is true also skips tracks whose match was dismissed.
+     * Default implementation delegates to [queueDownload] for test-fake compatibility.
+     *
+     * @return Number of tracks newly queued or requeued.
+     */
+    suspend fun queueDownloads(trackIds: List<Long>, skipDismissed: Boolean = false): Int =
+        trackIds.distinct().count { queueDownload(it) }
+
     /** Why [trackId]'s download waits in the queue (its row keeps it), or null when it doesn't. */
     suspend fun downloadWaitReason(trackId: Long): com.stash.core.model.DownloadWaitReason?
 
@@ -368,11 +379,10 @@ interface MusicRepository {
     /**
      * [setPlaylistDownload] on for every one of [playlistIds] (the account page's Save all): each
      * kept on the phone, their songs queued together and downloaded by one run, never a run per
-     * playlist.
+     * playlist. Returns how many songs were queued.
      */
-    suspend fun keepPlaylistsOffline(playlistIds: List<Long>) {
-        playlistIds.forEach { setPlaylistDownload(it, true) }
-    }
+    suspend fun keepPlaylistsOffline(playlistIds: List<Long>): Int =
+        playlistIds.sumOf { setPlaylistDownload(it, true) }
 
     /**
      * Bulk removeDownload for every downloaded track in [playlistId].

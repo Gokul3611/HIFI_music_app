@@ -798,6 +798,86 @@ class MusicRepositoryImpl @Inject constructor(
         return DownloadRequestResult.QUEUED
     }
 
+    override suspend fun queueDownloads(trackIds: List<Long>, skipDismissed: Boolean): Int {
+        if (trackIds.isEmpty()) return 0
+        val uniqueIds = trackIds.distinct()
+        val candidates = trackDao.getByIds(uniqueIds).filter { entity ->
+            !entity.soundCloudPreview && !entity.isDownloaded && (!skipDismissed || !entity.matchDismissed)
+        }
+        if (candidates.isEmpty()) return 0
+
+        val copies = try {
+            trackDao.libraryCopiesOf(candidates)
+        } catch (e: kotlinx.coroutines.CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            android.util.Log.w("MusicRepository", "library-copy lookup failed for batch of ${candidates.size}", e)
+            emptyMap()
+        }
+        val open = candidates.filter { it.id !in copies }
+        if (open.isEmpty()) return 0
+
+        var queuedCount = 0
+        downloadJobs.withClaimsHeld {
+            val existingByTrack = downloadQueueDao.getByTrackIds(open.map { it.id }).groupBy { it.trackId }
+            val toInsert = mutableListOf<com.stash.core.data.db.entity.DownloadQueueEntity>()
+            val toDeleteIds = mutableListOf<Long>()
+
+            for (track in open) {
+                val rows = existingByTrack[track.id].orEmpty()
+                val liveRow = rows.firstOrNull {
+                    it.status == com.stash.core.model.DownloadStatus.IN_PROGRESS && downloadJobs.isLive(it.id)
+                }
+                if (liveRow != null) {
+                    downloadQueueDao.markUserRequested(liveRow.id)
+                    continue
+                }
+                if (rows.isNotEmpty()) {
+                    val chosen = rows.sortedWith(
+                        compareBy<com.stash.core.data.db.entity.DownloadQueueEntity> {
+                            when (it.status) {
+                                com.stash.core.model.DownloadStatus.PENDING -> 0
+                                com.stash.core.model.DownloadStatus.WAITING_FOR_LOSSLESS -> 1
+                                else -> 2
+                            }
+                        }.thenByDescending { it.id }
+                    ).first()
+                    if (downloadQueueDao.requeueForDiscoveryTap(chosen.id) == 1) {
+                        rows.filterTo(mutableListOf()) { it.id != chosen.id }.forEach { toDeleteIds += it.id }
+                        queuedCount++
+                    } else {
+                        toInsert += discoveryEntity(track)
+                    }
+                } else {
+                    toInsert += discoveryEntity(track)
+                }
+            }
+
+            if (toDeleteIds.isNotEmpty()) {
+                downloadQueueDao.deleteByIds(toDeleteIds)
+            }
+            if (toInsert.isNotEmpty()) {
+                downloadQueueDao.insertAll(toInsert)
+                queuedCount += toInsert.size
+            }
+        }
+
+        if (queuedCount > 0) {
+            clearDownloadPause()
+            startDiscoveryDrain(background = false)
+        }
+        return queuedCount
+    }
+
+    private fun discoveryEntity(track: com.stash.core.data.db.entity.TrackEntity) =
+        com.stash.core.data.db.entity.DownloadQueueEntity(
+            trackId = track.id,
+            syncId = null,
+            searchQuery = "${track.artist} - ${track.title}",
+            youtubeUrl = track.youtubeId?.let { "https://music.youtube.com/watch?v=$it" },
+            userRequested = true,
+        )
+
     /**
      * The phone's own copy of [entity]'s song in another row ([findLibraryCopy]), or null. A failed
      * lookup reads as none: the download goes ahead as before.
@@ -1133,13 +1213,14 @@ class MusicRepositoryImpl @Inject constructor(
     internal suspend fun queueKeptPlaylist(playlistId: Long): Int =
         insertKeptPlaylist(playlistId).also { if (it > 0) startDiscoveryDrain(background = false) }
 
-    override suspend fun keepPlaylistsOffline(playlistIds: List<Long>) {
-        if (playlistIds.isEmpty()) return
+    override suspend fun keepPlaylistsOffline(playlistIds: List<Long>): Int {
+        if (playlistIds.isEmpty()) return 0
         playlistIds.forEach { playlistDao.setKeepOffline(it, true) }
         // Every playlist's rows first, then one drain, started like a tap: a drain per playlist
         // would restart it each time and cancel the song in progress (as queueKeptPlaylists says).
         val queued = playlistIds.sumOf { insertKeptPlaylist(it) }
         if (queued > 0) startDiscoveryDrain(background = false)
+        return queued
     }
 
     override suspend fun setPlaylistDownload(playlistId: Long, on: Boolean): Int {

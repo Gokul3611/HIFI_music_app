@@ -1,6 +1,8 @@
 package com.stash.feature.sync.components
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -16,6 +18,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -37,6 +40,7 @@ import com.stash.feature.sync.DownloadManagementAction
 import com.stash.feature.sync.DownloadManagementItem
 import com.stash.feature.sync.R
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun DownloadManagementRow(
     item: DownloadManagementItem,
@@ -44,13 +48,35 @@ fun DownloadManagementRow(
     onCancel: (Long) -> Unit,
     onRetry: (Long) -> Unit,
     modifier: Modifier = Modifier,
+    selectionActive: Boolean = false,
+    selected: Boolean = false,
+    onToggleSelect: (() -> Unit)? = null,
+    onLongPress: (() -> Unit)? = null,
 ) {
-    Row(
-        modifier = modifier
+    val rowModifier = if (onToggleSelect != null || onLongPress != null) {
+        modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .combinedClickable(
+                onClick = { if (selectionActive) onToggleSelect?.invoke() },
+                onLongClick = onLongPress,
+            )
+            .padding(start = if (selectionActive) 6.dp else 16.dp, end = 16.dp, top = 10.dp, bottom = 10.dp)
+    } else {
+        modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 10.dp)
+    }
+    Row(
+        modifier = rowModifier,
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (selectionActive) {
+            Checkbox(
+                checked = selected,
+                onCheckedChange = { onToggleSelect?.invoke() },
+            )
+            Spacer(Modifier.width(4.dp))
+        }
         Box(
             modifier = Modifier
                 .size(48.dp)
@@ -108,16 +134,18 @@ fun DownloadManagementRow(
                 }
             }
         }
-        Spacer(Modifier.width(8.dp))
-        when (item.action) {
-            DownloadManagementAction.CANCEL -> IconButton(onClick = { onCancel(item.queueId) }) {
-                Icon(Icons.Default.Close, stringResource(R.string.sync_downloads_cd_cancel, item.title))
-            }
-            DownloadManagementAction.RETRY -> IconButton(onClick = { onRetry(item.queueId) }) {
-                Icon(Icons.Default.Refresh, stringResource(R.string.sync_downloads_cd_retry, item.title))
-            }
-            DownloadManagementAction.NONE -> if (item.status == DownloadStatus.IN_PROGRESS) {
-                CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+        if (!selectionActive) {
+            Spacer(Modifier.width(8.dp))
+            when (item.action) {
+                DownloadManagementAction.CANCEL -> IconButton(onClick = { onCancel(item.queueId) }) {
+                    Icon(Icons.Default.Close, stringResource(R.string.sync_downloads_cd_cancel, item.title))
+                }
+                DownloadManagementAction.RETRY -> IconButton(onClick = { onRetry(item.queueId) }) {
+                    Icon(Icons.Default.Refresh, stringResource(R.string.sync_downloads_cd_retry, item.title))
+                }
+                DownloadManagementAction.NONE -> if (item.status == DownloadStatus.IN_PROGRESS) {
+                    CircularProgressIndicator(modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
+                }
             }
         }
     }

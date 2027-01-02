@@ -1,5 +1,6 @@
 package com.stash.feature.sync
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,10 +22,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material3.Button
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -35,6 +39,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,16 +56,29 @@ import androidx.compose.runtime.setValue
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.stash.core.data.sync.QueueRunState
+import com.stash.core.ui.selection.SelectionAction
+import com.stash.core.ui.selection.SelectionScaffoldOverlay
+import com.stash.core.ui.selection.SelectionState
+import com.stash.core.ui.selection.rememberSelectionState
 import com.stash.core.ui.theme.StashTheme
 import com.stash.feature.sync.components.DownloadManagementRow
 
 @Composable
 fun DownloadManagementScreen(
     onBack: () -> Unit,
+    onChooseDownloads: () -> Unit = {},
     viewModel: DownloadManagementViewModel = hiltViewModel(),
 ) {
     val state by viewModel.uiState.collectAsStateWithLifecycle()
     val snackbarHostState = remember { SnackbarHostState() }
+    val selection = rememberSelectionState()
+
+    BackHandler(enabled = selection.isActive) { selection.clear() }
+    LaunchedEffect(state.selectedTab, state.active.isEmpty()) {
+        if ((state.selectedTab != DownloadManagementTab.QUEUE || state.active.isEmpty()) && selection.isActive) {
+            selection.clear()
+        }
+    }
     LaunchedEffect(state.message) {
         state.message?.let {
             snackbarHostState.showSnackbar(it)
@@ -68,36 +86,57 @@ fun DownloadManagementScreen(
         }
     }
 
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        snackbarHost = { SnackbarHost(snackbarHostState) },
-    ) { padding ->
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(padding),
-        ) {
-            DownloadsHeader(
-                state = state,
-                onBack = onBack,
-                onSelectTab = viewModel::selectTab,
-                onPause = viewModel::pause,
-                onResume = viewModel::resumeDownloads,
-            )
-            when (state.selectedTab) {
-                DownloadManagementTab.QUEUE -> QueueContent(
+    Box(modifier = Modifier.fillMaxSize()) {
+        Scaffold(
+            containerColor = MaterialTheme.colorScheme.background,
+            snackbarHost = { SnackbarHost(snackbarHostState) },
+        ) { padding ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding),
+            ) {
+                DownloadsHeader(
                     state = state,
-                    onCancel = viewModel::cancel,
-                    onRetry = viewModel::retry,
-                    onClearQueue = viewModel::clearQueue,
+                    onBack = onBack,
+                    onSelectTab = { tab ->
+                        if (tab != DownloadManagementTab.QUEUE) selection.clear()
+                        viewModel.selectTab(tab)
+                    },
+                    onPause = viewModel::pause,
+                    onResume = viewModel::resumeDownloads,
+                    onChooseDownloads = onChooseDownloads,
                 )
-                DownloadManagementTab.HISTORY -> HistoryContent(
-                    state = state,
-                    onRetry = viewModel::retry,
-                    onRetryAllFailed = viewModel::retryAllFailed,
-                    onClearHistory = viewModel::clearHistory,
-                )
+                when (state.selectedTab) {
+                    DownloadManagementTab.QUEUE -> QueueContent(
+                        state = state,
+                        selection = selection,
+                        onCancel = viewModel::cancel,
+                        onRetry = viewModel::retry,
+                        onClearQueue = viewModel::clearQueue,
+                    )
+                    DownloadManagementTab.HISTORY -> HistoryContent(
+                        state = state,
+                        onRetry = viewModel::retry,
+                        onRetryAllFailed = viewModel::retryAllFailed,
+                        onClearHistory = viewModel::clearHistory,
+                    )
+                }
             }
+        }
+
+        if (state.selectedTab == DownloadManagementTab.QUEUE) {
+            val cancelLabel = stringResource(R.string.sync_downloads_cancel_selected)
+            SelectionScaffoldOverlay(
+                selection = selection,
+                allIds = state.active.map { it.queueId },
+                actions = listOf(
+                    SelectionAction("cancel_selected", cancelLabel, Icons.Default.Close) {
+                        viewModel.cancelSelected(selection.selectedIds.toList())
+                        selection.clear()
+                    },
+                ),
+            )
         }
     }
 }
@@ -109,6 +148,7 @@ private fun DownloadsHeader(
     onSelectTab: (DownloadManagementTab) -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
+    onChooseDownloads: () -> Unit,
 ) {
     val extendedColors = StashTheme.extendedColors
     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -132,8 +172,18 @@ private fun DownloadsHeader(
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
+        Spacer(Modifier.height(12.dp))
+        Button(
+            onClick = onChooseDownloads,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(12.dp),
+        ) {
+            Icon(Icons.Default.Checklist, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(Modifier.width(8.dp))
+            Text(stringResource(R.string.sync_downloads_choose_what))
+        }
         state.queueButton?.let { button ->
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(8.dp))
             QueueActionButton(
                 button = button,
                 onClick = if (button == QueueButton.PAUSE) onPause else onResume,
@@ -220,6 +270,7 @@ private fun RetryAllFailedButton(count: Int, onClick: () -> Unit) {
 @Composable
 private fun QueueContent(
     state: DownloadManagementUiState,
+    selection: SelectionState,
     onCancel: (Long) -> Unit,
     onRetry: (Long) -> Unit,
     onClearQueue: () -> Unit,
@@ -233,20 +284,23 @@ private fun QueueContent(
     }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 120.dp),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = if (selection.isActive) 140.dp else 120.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        item(key = "clear_queue") {
-            ClearButton(
-                label = stringResource(R.string.sync_downloads_clear_queue),
-                onClick = onClearQueue,
-                confirm = stringResource(R.string.sync_downloads_clear_queue_confirm),
-            )
+        if (!selection.isActive) {
+            item(key = "clear_queue") {
+                QueueToolbar(
+                    onSelect = { selection.startSelecting() },
+                    clearLabel = stringResource(R.string.sync_downloads_clear_queue),
+                    onClear = onClearQueue,
+                    clearConfirm = stringResource(R.string.sync_downloads_clear_queue_confirm),
+                )
+            }
         }
         if (state.downloading.isNotEmpty()) {
             item(key = "downloading_label") { SectionLabel(stringResource(R.string.sync_downloads_section_downloading)) }
             items(state.downloading, key = { "active_${it.queueId}" }) { item ->
-                DownloadRowCard(item, onCancel = onCancel, onRetry = onRetry)
+                DownloadRowCard(item, selection = selection, onCancel = onCancel, onRetry = onRetry)
             }
         }
         if (state.queued.isNotEmpty()) {
@@ -255,6 +309,7 @@ private fun QueueContent(
                 DownloadRowCard(
                     item = item,
                     queuePosition = index + 1,
+                    selection = selection,
                     onCancel = onCancel,
                     onRetry = onRetry,
                 )
@@ -263,15 +318,50 @@ private fun QueueContent(
         if (state.waiting.isNotEmpty()) {
             item(key = "waiting_label") { SectionLabel(stringResource(state.waitingLabelRes())) }
             items(state.waiting, key = { "waiting_${it.queueId}" }) { item ->
-                DownloadRowCard(item, onCancel = onCancel, onRetry = onRetry)
+                DownloadRowCard(item, selection = selection, onCancel = onCancel, onRetry = onRetry)
             }
         }
         if (state.offlineOnly.isNotEmpty()) {
             item(key = "offline_label") { SectionLabel(stringResource(R.string.downloads_offline_section)) }
             items(state.offlineOnly, key = { "offline_${it.queueId}" }) { item ->
-                DownloadRowCard(item, onCancel = onCancel, onRetry = onRetry)
+                DownloadRowCard(item, selection = selection, onCancel = onCancel, onRetry = onRetry)
             }
         }
+    }
+}
+
+@Composable
+private fun QueueToolbar(
+    onSelect: () -> Unit,
+    clearLabel: String,
+    onClear: () -> Unit,
+    clearConfirm: String,
+) {
+    var asking by remember { mutableStateOf(false) }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        TextButton(onClick = onSelect) {
+            Icon(Icons.Default.Checklist, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(6.dp))
+            Text(stringResource(R.string.sync_downloads_select))
+        }
+        TextButton(onClick = { asking = true }) { Text(clearLabel) }
+    }
+    if (asking) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { asking = false },
+            title = { Text(stringResource(R.string.sync_downloads_clear_confirm_title, clearLabel)) },
+            text = { Text(clearConfirm) },
+            confirmButton = {
+                TextButton(onClick = { asking = false; onClear() }) { Text(clearLabel) }
+            },
+            dismissButton = {
+                TextButton(onClick = { asking = false }) { Text(stringResource(R.string.sync_downloads_keep)) }
+            },
+        )
     }
 }
 
@@ -313,20 +403,30 @@ private fun HistoryContent(
 private fun DownloadRowCard(
     item: DownloadManagementItem,
     queuePosition: Int? = null,
+    selection: SelectionState? = null,
     onCancel: (Long) -> Unit,
     onRetry: (Long) -> Unit,
 ) {
     val extendedColors = StashTheme.extendedColors
+    val isSelecting = selection?.isActive == true
+    val isSelected = selection?.isSelected(item.queueId) == true
     Surface(
         shape = MaterialTheme.shapes.large,
         color = extendedColors.glassBackground,
-        border = androidx.compose.foundation.BorderStroke(0.5.dp, extendedColors.glassBorder),
+        border = androidx.compose.foundation.BorderStroke(
+            width = if (isSelected) 1.dp else 0.5.dp,
+            color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else extendedColors.glassBorder,
+        ),
     ) {
         DownloadManagementRow(
             item = item,
             queuePosition = queuePosition,
             onCancel = onCancel,
             onRetry = onRetry,
+            selectionActive = isSelecting,
+            selected = isSelected,
+            onToggleSelect = selection?.let { s -> { s.toggle(item.queueId) } },
+            onLongPress = selection?.let { s -> { if (!s.isActive) s.enter(item.queueId) } },
         )
     }
 }

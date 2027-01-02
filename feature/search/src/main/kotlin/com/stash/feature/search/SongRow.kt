@@ -1,7 +1,9 @@
 package com.stash.feature.search
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -24,6 +26,7 @@ import androidx.compose.material.icons.filled.PlaylistAddCheck
 import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.outlined.Schedule
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -68,6 +71,7 @@ fun isRowPlaying(rowVideoId: String, currentPlayingYoutubeId: String?): Boolean 
  *
  * The outer Row is tagged `"SongRow"` so a Compose UI test can lock the non-fork.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun SongRow(
     item: SearchResultItem,
@@ -106,15 +110,28 @@ fun SongRow(
     /** Whether the one-tap download control shows. False for Qobuz-native album
      *  tracks (no videoId → no download-by-id in Phase 1). */
     downloadSupported: Boolean = true,
+    selectionActive: Boolean = false,
+    selected: Boolean = false,
+    onLongPress: (() -> Unit)? = null,
 ) {
     val extendedColors = StashTheme.extendedColors
     // Dim the art behind the loading spinner / stop glyph so it reads clearly.
     val scrim = MaterialTheme.colorScheme.scrim.copy(alpha = 0.55f)
-    // Now-playing rows get a subtle primary wash so the active track stands out.
-    val rowBackground = if (isPlaying) {
+    // Now-playing or selected rows get a subtle primary wash so they stand out.
+    val rowBackground = if (isPlaying || selected) {
         MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
     } else {
         extendedColors.glassBackground
+    }
+    val clickAction = {
+        if (selectionActive) onPlay()
+        else if (isPreviewPlaying) onStopPreview()
+        else onPlay()
+    }
+    val clickableModifier = if (onLongPress != null) {
+        Modifier.combinedClickable(onClick = clickAction, onLongClick = onLongPress)
+    } else {
+        Modifier.clickable(onClick = clickAction)
     }
 
     Row(
@@ -123,13 +140,17 @@ fun SongRow(
             .testTag("SongRow")
             .clip(RoundedCornerShape(12.dp))
             .background(rowBackground)
-            // Whole row = play affordance. Tapping while a 30s preview plays stops it
-            // (inherits the old ▶/⏹ button toggle) so a running preview is never
-            // orphaned. The download button + ⋮ below consume their own taps.
-            .clickable { if (isPreviewPlaying) onStopPreview() else onPlay() }
-            .padding(horizontal = 12.dp, vertical = 10.dp),
+            .then(clickableModifier)
+            .padding(start = if (selectionActive) 4.dp else 12.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        if (selectionActive) {
+            Checkbox(
+                checked = selected,
+                onCheckedChange = { onPlay() },
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+        }
         // Album art or fallback music note, with a spinner (resolving/loading) or a
         // stop hint (preview playing) overlaid so the row-tap state is visible now
         // that the standalone ▶ button is gone.
@@ -231,8 +252,8 @@ fun SongRow(
             Spacer(modifier = Modifier.width(8.dp))
         }
 
-        // Download action button (hidden where download-by-id isn't supported).
-        if (downloadSupported) {
+        // Download action button (hidden where download-by-id isn't supported or while selecting).
+        if (downloadSupported && !selectionActive) {
         Box(
             modifier = Modifier.size(40.dp),
             contentAlignment = Alignment.Center,

@@ -93,6 +93,32 @@ class DownloadCancellationControllerTest {
         coVerify(exactly = 1) { queueState.setPaused(false) }
     }
 
+    @Test fun `cancelSelected cancels only chosen rows with kept out mark and deduplicates ids`() = runBlocking {
+        val first = queue(1)
+        val second = queue(2)
+        val third = queue(3)
+
+        val cancelled = controller.cancelSelected(listOf(first, first, second))
+
+        assertEquals(2, cancelled)
+        val dao = db.downloadQueueDao()
+        assertEquals(DownloadStatus.SKIPPED, dao.getStatusById(first))
+        assertEquals(KEPT_OUT_MARK, dao.getById(first)!!.errorMessage)
+        assertEquals(DownloadStatus.SKIPPED, dao.getStatusById(second))
+        assertEquals(KEPT_OUT_MARK, dao.getById(second)!!.errorMessage)
+        assertEquals(DownloadStatus.PENDING, dao.getStatusById(third))
+        coVerify(exactly = 0) { queueState.setPaused(any()) }
+    }
+
+    @Test fun `cancelSelected ends pause when cancelling all remaining active rows`() = runBlocking {
+        val first = queue(1)
+        val second = queue(2)
+
+        assertEquals(2, controller.cancelSelected(listOf(first, second)))
+
+        coVerify(exactly = 1) { queueState.setPaused(false) }
+    }
+
     private suspend fun queue(n: Int): Long {
         val trackId = db.trackDao().insert(
             TrackEntity(

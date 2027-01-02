@@ -120,6 +120,7 @@ fun SyncScreen(
      * page with every Spotify account's playlists, each account's under its name.
      */
     onPickFromEverySpotifyAccount: () -> Unit = {},
+    onChooseDownloads: () -> Unit = {},
     onOpenHistory: () -> Unit = {},
     onOpenDownloads: () -> Unit = {},
     onOpenPlaylist: (Long) -> Unit = {},
@@ -249,7 +250,7 @@ fun SyncScreen(
                         saved = savedRows,
                         songsOnPhone = uiState.syncStatus.songCountFor(streamingMode),
                         syncedAgo = rememberSyncedAgo(uiState.lastSyncFinishedAt),
-                        onChoose = { firstSource?.let(openToPick) },
+                        onChoose = onChooseDownloads,
                         onSync = viewModel::onSyncNow,
                         onOpenPlaylist = onOpenPlaylist,
                     )

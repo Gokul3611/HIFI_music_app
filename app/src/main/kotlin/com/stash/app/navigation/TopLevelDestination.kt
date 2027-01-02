@@ -31,6 +31,7 @@ enum class TopLevelDestination(val selectedIcon: ImageVector, val unselectedIcon
 @Serializable data class FailedMatchesRoute(val focusTrackId: Long? = null)
 @Serializable data object FailedDownloadsRoute
 @Serializable data object DownloadManagementRoute
+@Serializable data object DownloadPickerRoute
 @Serializable data object BlockedSongsRoute
 @Serializable data object EqualizerRoute
 @Serializable data object LibraryHealthRoute

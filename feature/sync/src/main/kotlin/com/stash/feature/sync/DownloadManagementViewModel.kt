@@ -244,6 +244,17 @@ class DownloadManagementViewModel @Inject constructor(
         }
     }
 
+    /** Cancels only the chosen active queue rows (kept out of auto-downloads until retried or tapped). */
+    fun cancelSelected(queueIds: Collection<Long>) = viewModelScope.launch {
+        val cancelled = cancellationController.cancelSelected(queueIds)
+        message.value = if (cancelled == 0) {
+            context?.getString(R.string.sync_downloads_msg_nothing_to_cancel) ?: "Nothing to cancel"
+        } else {
+            context?.resources?.getQuantityString(R.plurals.sync_downloads_msg_cancelled_count, cancelled, cancelled)
+                ?: "Cancelled $cancelled ${if (cancelled == 1) "download" else "downloads"}"
+        }
+    }
+
     /** Removes finished and cancelled downloads from History; failed ones stay, so they can be retried. */
     fun clearHistory() = viewModelScope.launch {
         downloadQueueDao.deleteCompleted()

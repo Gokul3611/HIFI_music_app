@@ -7,17 +7,23 @@ import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 
-/** Multi-select state for one track-list screen. `isActive` is derived from a non-empty selection. */
+/** Multi-select state for one track-list screen. `isActive` is derived from explicit mode or a non-empty selection. */
 class SelectionState(initial: Set<Long> = emptySet()) {
     var selectedIds by mutableStateOf(initial)
         private set
-    val isActive: Boolean get() = selectedIds.isNotEmpty()
+    var explicitMode by mutableStateOf(false)
+        private set
+    val isActive: Boolean get() = explicitMode || selectedIds.isNotEmpty()
     val count: Int get() = selectedIds.size
+    fun startSelecting() { explicitMode = true }
     fun isSelected(id: Long): Boolean = id in selectedIds
     fun enter(id: Long) { selectedIds = selectedIds + id }
     fun toggle(id: Long) { selectedIds = if (id in selectedIds) selectedIds - id else selectedIds + id }
     fun selectAll(ids: Collection<Long>) { selectedIds = ids.toSet() }
-    fun clear() { selectedIds = emptySet() }
+    fun clear() {
+        explicitMode = false
+        selectedIds = emptySet()
+    }
 }
 
 /**

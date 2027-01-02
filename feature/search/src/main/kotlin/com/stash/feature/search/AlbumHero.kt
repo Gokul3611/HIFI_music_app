@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.filled.Album
+import androidx.compose.material.icons.filled.Checklist
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.LibraryAdd
 import androidx.compose.material.icons.filled.LibraryAddCheck
@@ -105,6 +106,7 @@ fun AlbumHero(
     // False while there are no tracks (still loading, or the album couldn't be
     // loaded): Play, Queue, Save and Download all would do nothing, so they say so.
     actionsEnabled: Boolean = true,
+    onSelectTracks: (() -> Unit)? = null,
 ) {
     val extendedColors = StashTheme.extendedColors
 
@@ -329,6 +331,24 @@ fun AlbumHero(
                         Spacer(Modifier.width(6.dp))
                         Text(
                             text = "Download all",
+                            style = MaterialTheme.typography.labelLarge,
+                        )
+                    }
+                }
+                if (downloadSupported && actionsEnabled && onSelectTracks != null) {
+                    OutlinedButton(
+                        onClick = onSelectTracks,
+                        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Icon(
+                            imageVector = androidx.compose.material.icons.Icons.Default.Checklist,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                        )
+                        Spacer(Modifier.width(6.dp))
+                        Text(
+                            text = "Select",
                             style = MaterialTheme.typography.labelLarge,
                         )
                     }

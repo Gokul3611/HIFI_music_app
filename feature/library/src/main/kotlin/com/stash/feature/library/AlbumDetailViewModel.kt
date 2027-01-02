@@ -271,18 +271,17 @@ class AlbumDetailViewModel @Inject constructor(
         }
     }
 
-    /** Queue each of [trackIds] for download. Emits one roll-up Snackbar. */
+    /** Queue [trackIds] for download in one batch drain. Emits one roll-up Snackbar. */
     fun downloadSelected(trackIds: List<Long>) {
+        if (trackIds.isEmpty()) return
         viewModelScope.launch {
-            var succeeded = 0
-            trackIds.forEach { id ->
-                runCatching { musicRepository.queueDownload(id) }
-                    .onSuccess { queued -> if (queued) succeeded++ }
-                    .onFailure { e -> if (e is CancellationException) throw e }
-            }
-            if (succeeded > 0) {
-                _userMessages.tryEmit("Queued $succeeded ${songs(succeeded)} for download.")
-            }
+            val queued = runCatching { musicRepository.queueDownloads(trackIds) }
+                .onFailure { e -> if (e is CancellationException) throw e }
+                .getOrDefault(0)
+            _userMessages.tryEmit(
+                if (queued > 0) "Queued $queued ${songs(queued)} for download."
+                else "Already on your phone or queued."
+            )
         }
     }
 

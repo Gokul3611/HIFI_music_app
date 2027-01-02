@@ -47,6 +47,16 @@ class DownloadCancellationController @Inject constructor(
         return cancelled
     }
 
+    /**
+     * Cancels the chosen active downloads on purpose (kept out of auto-downloads, just like [cancel]).
+     * Ends a Pause if nothing active remains in the queue.
+     */
+    suspend fun cancelSelected(queueIds: Collection<Long>): Int {
+        val cancelled = queueIds.distinct().count { cancelRow(it, keptOut = true) }
+        if (downloadQueueDao.activeIds().isEmpty()) queueState.setPaused(false)
+        return cancelled
+    }
+
     private suspend fun cancelRow(queueId: Long, keptOut: Boolean): Boolean {
         val changed = downloadQueueDao.markCancelledIfActive(queueId, System.currentTimeMillis(), keptOut)
         if (changed == 0) return false

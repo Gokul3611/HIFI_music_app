@@ -313,6 +313,43 @@ class AlbumDiscoveryViewModel @Inject constructor(
     }
 
     /**
+     * Persists selected undownloaded tracks and queues them in one batch via [MusicRepository.queueDownloads]
+     * so they drain through DiscoveryDownloadWorker without saving the whole album.
+     */
+    fun downloadSelectedIndices(indices: Collection<Int>) {
+        if (isNativeAlbum) return
+        val tracks = _uiState.value.tracks
+        val domainTracks = synthesizeDomainTracks()
+        val downloaded = delegate.downloadedIds.value
+        val selected = indices.distinct()
+            .filter { it in tracks.indices && it in domainTracks.indices }
+            .filter { idx -> tracks[idx].videoId.isNotBlank() && tracks[idx].videoId !in downloaded }
+            .map { idx -> domainTracks[idx] }
+        if (selected.isEmpty()) {
+            _userMessages.tryEmit("Already on your phone or queued.")
+            return
+        }
+        viewModelScope.launch {
+            val realIds = selected.mapNotNull { track ->
+                runCatching { musicRepository.ensureTrackPersisted(track.copy(id = 0L)) }
+                    .onFailure { e -> if (e is CancellationException) throw e }
+                    .getOrNull()
+            }
+            if (realIds.isEmpty()) {
+                _userMessages.tryEmit("Couldn't queue selected tracks.")
+                return@launch
+            }
+            val queued = runCatching { musicRepository.queueDownloads(realIds) }
+                .onFailure { e -> if (e is CancellationException) throw e }
+                .getOrDefault(0)
+            _userMessages.tryEmit(
+                if (queued > 0) "Queued $queued ${if (queued == 1) "song" else "songs"} for download."
+                else "Already on your phone or queued."
+            )
+        }
+    }
+
+    /**
      * [track] as a row's actions (download, play next, add to a playlist) take it: from an album, with the album's
      * title and artist; from a YouTube Music playlist, with the song's own album, never the playlist's name.
      */

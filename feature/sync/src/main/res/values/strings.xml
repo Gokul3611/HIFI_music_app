@@ -71,6 +71,38 @@
     </plurals>
     <string name="sync_downloads_msg_history_cleared">History cleared</string>
     <string name="sync_downloads_msg_queued">Download queued</string>
+    <string name="sync_downloads_choose_what">Choose what to download</string>
+    <string name="sync_downloads_select">Select</string>
+    <string name="sync_downloads_cancel_selected">Cancel selected</string>
+
+    <!-- Download Picker Screen -->
+    <string name="download_picker_title">Choose what to download</string>
+    <string name="download_picker_subtitle">Pick playlists, albums, mixes, or liked songs from any account.</string>
+    <string name="download_picker_search_hint">Search lists…</string>
+    <string name="download_picker_tab_playlists">Playlists</string>
+    <string name="download_picker_tab_albums">Albums</string>
+    <string name="download_picker_tab_mixes">Mixes</string>
+    <string name="download_picker_tab_liked">Liked</string>
+    <string name="download_picker_select_all">Select all</string>
+    <string name="download_picker_clear_selection">Clear</string>
+    <string name="download_picker_auto_badge">Auto on sync</string>
+    <string name="download_picker_stop_auto">Stop auto</string>
+    <string name="download_picker_keep_updated">Keep updated on future syncs</string>
+    <string name="download_picker_download_selected">Download selected (%d)</string>
+    <string name="download_picker_empty_title">Nothing here yet</string>
+    <string name="download_picker_empty_subtitle">Sync an account or save lists to download them here.</string>
+    <string name="download_picker_empty_search">No matching lists</string>
+    <string name="download_picker_already_queued">Already on your phone or queued.</string>
+    <string name="download_picker_open_tracks_cd">Open %s to pick individual songs</string>
+    <plurals name="download_picker_msg_queued">
+        <item quantity="one">Queued %d song for download.</item>
+        <item quantity="other">Queued %d songs for download.</item>
+    </plurals>
+    <string name="download_picker_msg_stopped_auto">Stopped auto-downloading %s.</string>
+    <string name="download_picker_source_spotify">Spotify</string>
+    <string name="download_picker_source_youtube">YouTube Music</string>
+    <string name="download_picker_source_soundcloud">SoundCloud</string>
+    <string name="download_picker_source_stash">Stash</string>
 
     <!-- Source Dashboard Stats & Empty Hints -->
     <string name="sync_source_stat_mixes">MIXES</string>

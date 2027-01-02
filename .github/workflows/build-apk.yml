@@ -152,24 +152,25 @@ jobs:
         uses: softprops/action-gh-release@v2
         if: github.ref == 'refs/heads/master'
         with:
-          tag_name: v0.9.142
-          name: "Music Hi-Fi v0.9.142"
+          tag_name: v0.9.143
+          name: "Music Hi-Fi v0.9.143"
           body: |
             <!-- stash-app
             Official update from Gokul (Developer). Safe to install!
-            - Production Autoplay Engine v2 | Reciprocal Rank Fusion (RRF) across YouTube Music Up Next, Related, and Last.fm; fixed InnerTube continuation paging; cross-page variant deduplication; live early-skip artist pruning and session pivot seeds.
-            - Smarter Offline Autoplay | Normalized base-title dedup, Laplace-smoothed track and artist skip penalties, play-fatigue recency decay, and multi-seed session scoring.
-            - Better Queue Diversity | Normalized primary artist cooldowns, descending weight ordering per artist, blended artist frequency weights, and earlier queue refill.
+            - Unified Download Picker | Choose which playlists, albums, mixes, or liked songs to download across all accounts from Downloads or Sync, defaulting to one-time download with a one-tap Stop auto control for auto-synced lists.
+            - Queue Multi-Select Cancel | Select and cancel chosen queued or active downloads directly from the Downloads queue without clearing the entire queue.
+            - Consistent Download & Visible Select Everywhere | Added one-shot Download (N) buttons to Library Album, Liked Songs, and Artist pages, plus visible Select buttons across Library, Detail screens, and online YouTube albums/playlists.
+            - Batched Queue Insertion | Bulk downloads now route through a single DiscoveryDownloadWorker drain instead of spawning one worker per track, with confirmation over 100 songs.
             -->
-            ### 🎵 Music Hi-Fi v0.9.142 - Official Release
+            ### 🎵 Music Hi-Fi v0.9.143 - Official Release
 
-            > **📢 Notice from Gokul:** This release upgrades the on-device Autoplay & Radio engine with Spotify/YouTube Music-grade ranking, live skip adaptation, and smoother variety — zero backend required!
+            > **📢 Notice from Gokul:** This release puts you in complete control of downloads with a unified **Choose what to download** hub, visible **Select** buttons everywhere, queue multi-select cancel, and fast batched downloading.
 
             #### 🌟 Highlights & What's New:
-            - **📻 Autoplay Engine v2 (RRF Fusion)**: Tracks recommended by multiple sources (YouTube Music `RDAMVM` Up Next, Related Songs, and Last.fm) now get a consensus boost via Reciprocal Rank Fusion, with balanced seed share so opening queues feel varied.
-            - **⏭️ Live Skip Feedback & Session Pivots**: Skipping two songs by an artist early immediately prunes their remaining tracks from the queue. Positively engaged songs become pivot seeds when continuations dry up.
-            - **🔁 Fixed Continuation Paging & Cross-Page Dedup**: InnerTube `/next` continuation calls now omit `videoId`/`playlistId`, preventing page-1 loops, and normalized keys persist across all pages to block duplicate live/remix/remaster variants.
-            - **📱 Smarter Offline Recommendations**: Added Laplace-smoothed track & artist skip penalties, play-fatigue recency decay, and multi-seed session scoring (`0.65^i` decay).
+            - **📥 Choose What to Download Hub**: Open from **Downloads** (even when empty) or **Sync** to pick playlists, saved albums, mixes, and liked songs across all connected accounts. Downloads default to **one-time** (with a **Keep updated on future syncs** toggle), and lists that already auto-download show an **Auto on sync** badge with a one-tap **Stop auto** button.
+            - **☑️ Queue Multi-Select Cancel**: Tap **Select** on the **Downloads → Queue** tab to cancel chosen active or waiting downloads without clearing the whole queue.
+            - **⬇️ Whole-List Download & Visible Select Buttons**: Added one-shot `Download (N)` / `Downloaded` buttons to Library Album, Liked Songs, and Artist pages, plus visible **Select** buttons across Library Songs/Liked, Playlist, Album, Liked Songs, Artist, and online YouTube album/playlist pages.
+            - **⚡ Batched Downloads & Safety Confirm**: Bulk selections now queue in one batch through a single `DiscoveryDownloadWorker` drain (reusing stale rows and leaving live downloads untouched) with a confirmation dialog when queuing more than 100 songs.
             - **🔄 Seamless In-App Updates**: Built with package identity `com.stash.app.debug` to update smoothly over your existing install without losing any library data.
 
             #### 📦 Download:

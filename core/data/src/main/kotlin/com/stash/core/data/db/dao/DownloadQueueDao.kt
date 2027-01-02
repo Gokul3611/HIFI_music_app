@@ -291,6 +291,14 @@ interface DownloadQueueDao {
     @Query("SELECT * FROM download_queue WHERE track_id = :trackId LIMIT 1")
     suspend fun getByTrackId(trackId: Long): DownloadQueueEntity?
 
+    /** All queue rows for [trackIds] (raw, bind-capped). Use [getByTrackIds]. */
+    @Query("SELECT * FROM download_queue WHERE track_id IN (:trackIds)")
+    suspend fun getByTrackIdsRaw(trackIds: List<Long>): List<DownloadQueueEntity>
+
+    /** All queue rows for [trackIds], chunked for SQLite's bind cap so no newer live row is missed. */
+    suspend fun getByTrackIds(trackIds: List<Long>): List<DownloadQueueEntity> =
+        trackIds.chunkedForBind { getByTrackIdsRaw(it) }
+
     /** Whether the user asked by hand for [trackId] to download: a queue row of theirs (`user_requested`), in any state. */
     @Query("SELECT EXISTS(SELECT 1 FROM download_queue WHERE track_id = :trackId AND user_requested = 1)")
     suspend fun hasUserRequest(trackId: Long): Boolean
@@ -854,6 +862,19 @@ interface DownloadQueueDao {
          WHERE id = :id
     """)
     suspend fun requeueForTap(id: Long): Int
+
+    /**
+     * Reuses an existing queue row for a batched discovery tap: resets status, clears sync_id
+     * so [pendingDiscoveryDownloads] (WHERE sync_id IS NULL) picks it up even in offline-only/stream
+     * mode, clears retry/error/rejection metadata, and marks user_requested = 1.
+     */
+    @Query("""
+        UPDATE download_queue
+           SET status = 'PENDING', sync_id = NULL, retry_count = 0, error_message = NULL,
+               failure_type = 'NONE', completed_at = NULL, rejected_video_id = NULL, user_requested = 1
+         WHERE id = :id
+    """)
+    suspend fun requeueForDiscoveryTap(id: Long): Int
 
     /**
      * A tap on a song that is downloading right now: its row becomes a download
@@ -1450,6 +1471,14 @@ interface DownloadQueueDao {
     /** Delete all queue entries for a track (used on dismiss to prevent retry paths from picking it up). */
     @Query("DELETE FROM download_queue WHERE track_id = :trackId")
     suspend fun deleteByTrackId(trackId: Long)
+
+    /** Raw bind-capped delete by row IDs. Use [deleteByIds]. */
+    @Query("DELETE FROM download_queue WHERE id IN (:ids)")
+    suspend fun deleteByIdsRaw(ids: List<Long>)
+
+    /** Delete the given queue rows, chunked for SQLite's bind cap. */
+    suspend fun deleteByIds(ids: List<Long>) =
+        ids.chunkedForBindWrite { deleteByIdsRaw(it) }
 
     /** Find a queue entry by track ID (used for auto-reconciliation). */
     @Query("SELECT * FROM download_queue WHERE track_id = :trackId AND status = 'FAILED' LIMIT 1")

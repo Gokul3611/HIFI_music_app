@@ -245,6 +245,16 @@ class DownloadManagementViewModelTest {
         assertEquals(emptyList<Long>(), state.offlineOnly.map { it.queueId })
     }
 
+    @Test fun `cancelSelected cancels chosen rows and reports count`() = runTest {
+        coEvery { cancellation.cancelSelected(listOf(10L, 12L)) } returns 2
+        val vm = newVm()
+
+        vm.cancelSelected(listOf(10L, 12L))
+
+        coVerify(exactly = 1) { cancellation.cancelSelected(listOf(10L, 12L)) }
+        assertEquals("Cancelled 2 downloads", vm.uiState.first { !it.isLoading }.message)
+    }
+
     private fun row(
         id: Long,
         status: DownloadStatus,

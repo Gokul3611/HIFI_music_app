@@ -353,16 +353,14 @@ fun LibraryScreen(
         var confirmRemoveDownloads by remember { mutableStateOf<List<Track>?>(null) }
         var confirmDownloadIds by remember { mutableStateOf<List<Long>?>(null) }
         confirmDownloadIds?.let { ids ->
-            AlertDialog(
-                onDismissRequest = { confirmDownloadIds = null },
-                title = { Text("Download ${ids.size} songs?") },
-                text = { Text("This queues ${ids.size} downloads and can use a lot of data and storage.") },
-                confirmButton = {
-                    TextButton(onClick = {
-                        viewModel.downloadSelected(ids); selection.clear(); confirmDownloadIds = null
-                    }) { Text("Download") }
+            com.stash.core.ui.selection.BulkDownloadConfirmDialog(
+                count = ids.size,
+                onConfirm = {
+                    viewModel.downloadSelected(ids)
+                    selection.clear()
+                    confirmDownloadIds = null
                 },
-                dismissButton = { TextButton(onClick = { confirmDownloadIds = null }) { Text("Cancel") } },
+                onDismiss = { confirmDownloadIds = null },
             )
         }
         confirmRemoveDownloads?.let { tracks ->
@@ -396,7 +394,7 @@ fun LibraryScreen(
                 SelectionAction("download", "Download", Icons.Default.Download) {
                     // Only the rows that still need downloading, and a confirm past 100.
                     val ids = selectedTracks.filter { !it.isDownloaded }.map { it.id }
-                    if (ids.size > 100) confirmDownloadIds = ids
+                    if (ids.size > com.stash.core.ui.selection.BULK_DOWNLOAD_CONFIRM_THRESHOLD) confirmDownloadIds = ids
                     else { viewModel.downloadSelected(ids); selection.clear() }
                 }
             },
@@ -1166,6 +1164,16 @@ private fun LikedTab(
                         )
                     }
                 }
+                if (tracks.isNotEmpty() && !selection.isActive) {
+                    item(key = "liked-select") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            SelectTracksButton(onClick = { selection.startSelecting() })
+                        }
+                    }
+                }
                 if (tracks.isEmpty()) {
                     item {
                         EmptyTabMessage(
@@ -1194,9 +1202,12 @@ private fun LikedTab(
         }
         VerticalScrollbar(
             state = listState,
-            // The sift row (when shown) is the one item above the likes.
+            // The sift row (when shown) and Select row (when shown) sit above the likes.
             sectionLabel = if (alphabetical) {
-                alphabeticalSectionLabel(tracks, leadingItems = if (sift.size > 2) 1 else 0) { it.title }
+                alphabeticalSectionLabel(
+                    tracks,
+                    leadingItems = (if (sift.size > 2) 1 else 0) + (if (tracks.isNotEmpty() && !selection.isActive) 1 else 0),
+                ) { it.title }
             } else {
                 null
             },
@@ -2045,6 +2056,16 @@ private fun TracksTab(
                 contentPadding = PaddingValues(bottom = bottomChromePadding(if (selection.isActive) 140.dp else 0.dp)),
             ) {
                 item { header() }
+                if (!selection.isActive) {
+                    item(key = "tracks-select") {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            SelectTracksButton(onClick = { selection.startSelecting() })
+                        }
+                    }
+                }
                 items(tracks, key = { it.id }) { track ->
                     TrackListItem(
                         track = track,
@@ -2064,9 +2085,9 @@ private fun TracksTab(
         }
         VerticalScrollbar(
             state = listState,
-            // Item 0 is the recently-downloaded header.
+            // Item 0 is the recently-downloaded header; item 1 is Select when shown.
             sectionLabel = if (alphabetical) {
-                alphabeticalSectionLabel(tracks, leadingItems = 1) { it.title }
+                alphabeticalSectionLabel(tracks, leadingItems = if (!selection.isActive) 2 else 1) { it.title }
             } else {
                 null
             },
